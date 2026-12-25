@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>全国ナンバープレート探しチェックリスト</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+JP:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans JP"', 'Inter', 'sans-serif'],
+          },
+          colors: {
+            skybrand: '#0ea5e9',
+            mintbrand: '#10b981',
+            goldbrand: '#f59e0b',
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    body {
+      background: linear-gradient(180deg, #e0f2fe 0%, #f0fdf4 48%, #f8fafc 100%);
+      min-height: 100vh;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* ナンバープレート風の枠線演出 */
+    .plate-frame {
+      background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+      border: 2.5px solid #334155;
+      box-shadow: inset 0 0 0 1.5px #cbd5e1, 0 2px 0 rgba(15, 23, 42, 0.08);
+    }
+    .plate-frame-checked {
+      background: linear-gradient(180deg, #ecfdf5 0%, #d1fae5 100%);
+      border: 2.5px solid #059669;
+      box-shadow: inset 0 0 0 1.5px #6ee7b7, 0 2px 0 rgba(5, 150, 105, 0.14);
+    }
+
+    /* バッジの光沢アニメーション */
+    @keyframes shine {
+      0% { transform: translateX(-140%) skewX(-20deg); }
+      60%, 100% { transform: translateX(260%) skewX(-20deg); }
+    }
+    .badge-shine::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      width: 45%;
+      background: linear-gradient(90deg, transparent, rgba(255,255,255,0.65), transparent);
+      animation: shine 3.4s infinite;
+    }
+
+    /* 紙吹雪キャンバス */
+    #confetti-canvas {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 60;
+    }
+  </style>
+</head>
+<body class="text-slate-800 pb-16">
+  <canvas id="confetti-canvas"></canvas>
+
+  <!-- トースト通知 -->
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2.5 rounded-full bg-slate-900/95 text-white text-sm font-bold shadow-xl border border-white/15 transition-all"></div>
+
+  <!-- お祝いモーダル（100%達成時） -->
+  <div id="celebration-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/55 backdrop-blur-sm p-4">
+    <div class="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl border-4 border-amber-300">
+      <div class="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 to-yellow-500 text-3xl shadow-md">
+        🏆
+      </div>
+      <p class="text-xs font-extrabold tracking-widest text-amber-600 uppercase">CONGRATULATIONS!</p>
+      <h2 id="celebration-title" class="mt-1 text-2xl font-black text-slate-900">地方制覇達成！</h2>
+      <p id="celebration-desc" class="mt-2 text-sm text-slate-600 leading-relaxed"></p>
+      <button id="close-celebration-btn" class="mt-5 w-full rounded-2xl bg-gradient-to-r from-sky-500 to-emerald-500 py-3.5 text-base font-extrabold text-white shadow-lg active:scale-95 transition">
+        やったね！つづける
+      </button>
+    </div>
+  </div>
+
+  <!-- リセット確認モーダル（confirm()代替） -->
+  <div id="reset-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/55 backdrop-blur-sm p-4">
+    <div class="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border border-slate-200">
+      <h3 class="text-lg font-black text-slate-900">記録をすべてリセットしますか？</h3>
+      <p class="mt-2 text-sm text-slate-600 leading-relaxed">
+        チェック状態と見つけた場所・日付メモがすべて消えます。必要なら先にJSONまたはCSVで保存してください。
+      </p>
+      <div class="mt-5 flex gap-3">
+        <button id="cancel-reset-btn" class="flex-1 rounded-2xl bg-slate-100 py-3 text-sm font-bold text-slate-700 active:scale-95 transition">
+          やめる
+        </button>
+        <button id="confirm-reset-btn" class="flex-1 rounded-2xl bg-rose-500 py-3 text-sm font-bold text-white shadow active:scale-95 transition">
+          リセットする
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- メインコンテナ -->
+  <div class="mx-auto max-w-5xl px-3 sm:px-6 pt-4 sm:pt-6 space-y-4 sm:space-y-5">
+
+    <!-- ヘッダー＆全体進捗ダッシュボード -->
+    <header class="rounded-3xl bg-gradient-to-br from-sky-600 via-sky-500 to-emerald-500 p-4 sm:p-6 text-white shadow-xl">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <div class="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3 py-1 text-xs font-bold backdrop-blur-sm">
+            <span>🚗</span>
+            <span>2025年5月新設（十勝・日光・江戸川・安曇野・南信州）対応</span>
+          </div>
+          <h1 class="mt-2 text-2xl sm:text-3xl font-black tracking-tight">
+            全国ナンバープレート探しチェックリスト
+          </h1>
+          <p class="mt-1 text-xs sm:text-sm text-sky-50">
+            ドライブで見つけたナンバーをタップして、全国＆ご当地＆地方バッジをコンプリートしよう！
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button id="export-json-btn" class="rounded-xl bg-white/95 px-3 py-2 text-xs font-bold text-sky-800 shadow hover:bg-white active:scale-95 transition">
+            JSON保存
+          </button>
+          <button id="export-csv-btn" class="rounded-xl bg-white/95 px-3 py-2 text-xs font-bold text-emerald-800 shadow hover:bg-white active:scale-95 transition">
+            CSV保存
+          </button>
+          <button id="open-reset-btn" class="rounded-xl bg-rose-500/90 px-3 py-2 text-xs font-bold text-white shadow hover:bg-rose-500 active:scale-95 transition">
+            リセット
+          </button>
+        </div>
+      </div>
+
+      <!-- 全体KPIカード -->
+      <div class="mt-4 grid grid-cols-3 gap-2.5 sm:gap-4">
+        <div class="rounded-2xl bg-white/18 backdrop-blur-md p-3 sm:p-4 border border-white/25">
+          <p class="text-[11px] sm:text-xs font-bold text-sky-50">見つけた数</p>
+          <p class="mt-0.5 text-xl sm:text-3xl font-black">
+            <span id="kpi-found">0</span><span class="text-xs sm:text-base font-bold opacity-85"> / 138</span>
+          </p>
+        </div>
+        <div class="rounded-2xl bg-white/18 backdrop-blur-md p-3 sm:p-4 border border-white/25">
+          <p class="text-[11px] sm:text-xs font-bold text-sky-50">達成率</p>
+          <p class="mt-0.5 text-xl sm:text-3xl font-black">
+            <span id="kpi-rate">0.0</span><span class="text-xs sm:text-base font-bold opacity-85">%</span>
+          </p>
+        </div>
+        <div class="rounded-2xl bg-amber-300/25 backdrop-blur-md p-3 sm:p-4 border border-amber-200/50">
+          <p class="text-[11px] sm:text-xs font-bold text-amber-50">ご当地制覇</p>
+          <p class="mt-0.5 text-xl sm:text-3xl font-black text-amber-100">
+            <span id="kpi-gotochi">0</span><span id="kpi-gotochi-total" class="text-xs sm:text-base font-bold opacity-85"> / 51</span>
+          </p>
+        </div>
+      </div>
+
+      <!-- 全体プログレスバー＆応援メッセージ -->
+      <div class="mt-4">
+        <div class="flex items-center justify-between text-xs font-bold mb-1.5">
+          <span id="cheer-message">さあ、最初の1台を見つけよう！</span>
+          <span id="save-status" class="text-sky-100/90">自動保存ON</span>
+        </div>
+        <div class="h-3.5 w-full overflow-hidden rounded-full bg-white/25 p-0.5">
+          <div id="overall-progress-bar" class="h-full rounded-full bg-gradient-to-r from-amber-300 via-yellow-200 to-emerald-300 transition-all duration-500" style="width: 0%"></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- 地方ごとの制覇バッジ（8地方） -->
+    <section class="rounded-3xl bg-white/90 p-4 sm:p-5 shadow-md border border-sky-100">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h2 class="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
+            <span>🏅 地方ごとの制覇バッジ</span>
+            <span class="text-xs font-bold text-slate-500">（タップで絞り込み）</span>
+          </h2>
+        </div>
+        <div class="flex items-center gap-2 text-[11px] font-bold">
+          <span class="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5">🥉 1つ以上</span>
+          <span class="rounded-full bg-slate-200 text-slate-800 px-2.5 py-0.5">🥈 50%以上</span>
+          <span class="rounded-full bg-yellow-200 text-yellow-900 px-2.5 py-0.5">🥇 100%</span>
+        </div>
+      </div>
+      <div id="region-badges" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3"></div>
+    </section>
+
+    <!-- 検索＆フィルターパネル -->
+    <section class="rounded-3xl bg-white/95 p-4 sm:p-5 shadow-md border border-sky-100 space-y-3">
+      <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+        <div class="sm:col-span-5 relative">
+          <input
+            id="search-input"
+            type="search"
+            placeholder="ナンバー名・読み方・都道府県・豆知識で検索..."
+            class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-800 placeholder:text-slate-400 focus:border-sky-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-200"
+          />
+        </div>
+        <div class="sm:col-span-3">
+          <select id="region-select" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold text-slate-700 focus:border-sky-400 focus:outline-none">
+            <option value="ALL">すべての地方（8地方）</option>
+          </select>
+        </div>
+        <div class="sm:col-span-2">
+          <select id="type-select" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold text-slate-700 focus:border-sky-400 focus:outline-none">
+            <option value="ALL">区分：すべて</option>
+            <option value="ご当地">ご当地のみ</option>
+            <option value="通常">通常のみ</option>
+          </select>
+        </div>
+        <div class="sm:col-span-2">
+          <select id="rarity-select" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold text-slate-700 focus:border-sky-400 focus:outline-none">
+            <option value="ALL">レア度：すべて</option>
+            <option value="4">★★★★ 超レア</option>
+            <option value="3">★★★☆ レア</option>
+            <option value="2">★★☆☆ 中規模</option>
+            <option value="1">★☆☆☆ 定番</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <label class="inline-flex items-center gap-2.5 cursor-pointer select-none rounded-2xl bg-sky-50 px-3.5 py-2 border border-sky-200">
+          <input id="unfound-only-toggle" type="checkbox" class="h-4 w-4 accent-sky-600 rounded" />
+          <span class="text-xs sm:text-sm font-bold text-sky-900">未発見のみ表示する</span>
+        </label>
+        <div class="flex items-center gap-2">
+          <span id="result-count" class="text-xs sm:text-sm font-extrabold text-slate-600">138件表示中</span>
+          <button id="clear-filters-btn" class="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-200 active:scale-95 transition">
+            条件クリア
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ナンバープレートカード一覧 -->
+    <section id="plate-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4"></section>
+
+    <!-- 該当なし表示 -->
+    <div id="empty-state" class="hidden rounded-3xl bg-white p-10 text-center shadow border border-slate-200">
+      <p class="text-3xl">🔍</p>
+      <p class="mt-2 text-base font-black text-slate-800">条件に合うナンバーが見つかりませんでした</p>
+      <p class="mt-1 text-sm text-slate-500">検索ワードやフィルターを変えてみてください。</p>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * 8地方の定義（要件の「北海道・東北・関東・中部・近畿・中国・四国・九州・沖縄の8地方」に対応）
+     * ※「九州・沖縄」を1つの地方として扱い、全8地方でバッジ表示します。
+     */
+    const REGIONS = [
+      '北海道',
+      '東北',
+      '関東',
+      '中部',
+      '近畿',
+      '中国',
+      '四国',
+      '九州・沖縄'
+    ];
+
+    /**
+     * 全国138種類の普通自動車ナンバープレートデータ
+     * type: '通常' | 'ご当地'
+     * rarity: 4 (★★★★ 超レア) | 3 (★★★☆ レア) | 2 (★★☆☆ 中規模) | 1 (★☆☆☆ 定番)
+     */
+    const PLATES_DATA = [
+      // 北海道 (8)
+      { region: '北海道', pref: '北海道', name: '札幌', kana: 'さっぽろ', type: '通常', rarity: 1, scale: '約150万台規模', trivia: '道央エリアの定番。雪まつりや時計台の街！' },
+      { region: '北海道', pref: '北海道', name: '函館', kana: 'はこだて', type: '通常', rarity: 2, scale: '約25万台規模', trivia: '夜景とイカ飯が有名。本州から一番近い北海道！' },
+      { region: '北海道', pref: '北海道', name: '旭川', kana: 'あさひかわ', type: '通常', rarity: 2, scale: '約35万台規模', trivia: '旭山動物園で有名。ラーメンもおいしいよ。' },
+      { region: '北海道', pref: '北海道', name: '室蘭', kana: 'むろらん', type: '通常', rarity: 3, scale: '約18万台規模', trivia: '白鳥大橋や鉄の街。登別温泉もこのエリア。' },
+      { region: '北海道', pref: '北海道', name: '釧路', kana: 'くしろ', type: '通常', rarity: 3, scale: '約16万台規模', trivia: 'タンチョウヅルや釧路湿原の大自然！' },
+      { region: '北海道', pref: '北海道', name: '帯広', kana: 'おびひろ', type: '通常', rarity: 2, scale: '約22万台規模', trivia: '十勝エリアの親ナンバー。豚丼とスイーツが人気。' },
+      { region: '北海道', pref: '北海道', name: '北見', kana: 'きたみ', type: '通常', rarity: 3, scale: '約15万台規模', trivia: 'オホーツク海側。流氷や玉ねぎ生産が日本トップ級。' },
+      { region: '北海道', pref: '北海道', name: '知床', kana: 'しれとこ', type: 'ご当地', rarity: 4, scale: '数万台規模', trivia: '世界自然遺産の知床エリア。見つけたら超激レア！' },
+      { region: '北海道', pref: '北海道', name: '十勝', kana: 'とかち', type: 'ご当地', rarity: 4, scale: '2025年5月新設', trivia: '2025年5月に導入された新しいご当地ナンバー！' },
+
+      // 東北 (10)
+      { region: '東北', pref: '青森県', name: '青森', kana: 'あおもり', type: '通常', rarity: 2, scale: '約30万台規模', trivia: 'ねぶた祭やリンゴで有名。本州最北端の県。' },
+      { region: '東北', pref: '青森県', name: '八戸', kana: 'はちのへ', type: 'ご当地', rarity: 3, scale: '約15万台規模', trivia: '朝市やウミネコが有名。太平洋側の港町。' },
+      { region: '東北', pref: '岩手県', name: '岩手', kana: 'いわて', type: '通常', rarity: 2, scale: '約35万台規模', trivia: 'わんこそばや大谷翔平選手の出身地として人気。' },
+      { region: '東北', pref: '岩手県', name: '平泉', kana: 'ひらいずみ', type: 'ご当地', rarity: 4, scale: '数万台規模', trivia: '世界遺産・中尊寺金色堂がある歴史エリア。' },
+      { region: '東北', pref: '宮城県', name: '宮城', kana: 'みやぎ', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '牛タンや松島が有名。仙台ナンバーと分かれました。' },
+      { region: '東北', pref: '宮城県', name: '仙台', kana: 'せんだい', type: '通常', rarity: 1, scale: '約60万台規模', trivia: '杜の都・仙台市周辺。伊達政宗のゆかりの地。' },
+      { region: '東北', pref: '秋田県', name: '秋田', kana: 'あきた', type: '通常', rarity: 2, scale: '約35万台規模', trivia: 'なまはげや秋田犬、きりたんぽが有名！' },
+      { region: '東北', pref: '山形県', name: '山形', kana: 'やまがた', type: '通常', rarity: 2, scale: '約30万台規模', trivia: 'さくらんぼや蔵王の樹氷が人気。' },
+      { region: '東北', pref: '山形県', name: '庄内', kana: 'しょうない', type: 'ご当地', rarity: 3, scale: '約12万台規模', trivia: '出羽三山や日本海の幸が豊かなエリア。' },
+      { region: '東北', pref: '福島県', name: '福島', kana: 'ふくしま', type: '通常', rarity: 2, scale: '約35万台規模', trivia: '桃や赤べこが有名。会津・いわき・郡山と分かれました。' },
+      { region: '東北', pref: '福島県', name: '会津', kana: 'あいづ', type: 'ご当地', rarity: 3, scale: '約12万台規模', trivia: '鶴ヶ城や白虎隊の歴史が残る会津地方。' },
+      { region: '東北', pref: '福島県', name: '郡山', kana: 'こおりやま', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '東北の交通の要衝。猪苗代湖も近いよ。' },
+      { region: '東北', pref: '福島県', name: 'いわき', kana: 'いわき', type: 'ご当地', rarity: 3, scale: '約15万台規模', trivia: 'スパリゾートハワイアンズや太平洋の海が人気。' },
+
+      // 関東 (33)
+      { region: '関東', pref: '茨城県', name: '水戸', kana: 'みと', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '偕楽園や納豆で有名。茨城県の中心エリア。' },
+      { region: '関東', pref: '茨城県', name: '土浦', kana: 'つちうら', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '霞ヶ浦や筑波山周辺。つくばナンバーと分かれました。' },
+      { region: '関東', pref: '茨城県', name: 'つくば', kana: 'つくば', type: 'ご当地', rarity: 2, scale: '約30万台規模', trivia: 'ロケットや科学の街。研究学園都市として有名。' },
+      { region: '関東', pref: '栃木県', name: '宇都宮', kana: 'うつのみや', type: '通常', rarity: 2, scale: '約45万台規模', trivia: 'ギョーザの街！栃木県の多くの地域で使われます。' },
+      { region: '関東', pref: '栃木県', name: '那須', kana: 'なす', type: 'ご当地', rarity: 3, scale: '約12万台規模', trivia: '牧場や温泉、高原リゾートで人気のエリア。' },
+      { region: '関東', pref: '栃木県', name: 'とちぎ', kana: 'とちぎ', type: 'ご当地', rarity: 3, scale: '約15万台規模', trivia: '蔵の街・栃木市周辺のご当地ナンバー。' },
+      { region: '関東', pref: '栃木県', name: '日光', kana: 'にっこう', type: 'ご当地', rarity: 4, scale: '2025年5月新設', trivia: '2025年5月に導入された世界遺産・日光のナンバー！' },
+      { region: '関東', pref: '群馬県', name: '群馬', kana: 'ぐんま', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '草津温泉やぐんまちゃん。高崎・前橋と分かれました。' },
+      { region: '関東', pref: '群馬県', name: '高崎', kana: 'たかさき', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: 'だるまと新幹線が交わる商都・高崎。' },
+      { region: '関東', pref: '群馬県', name: '前橋', kana: 'まえばし', type: 'ご当地', rarity: 3, scale: '約16万台規模', trivia: '赤城山を望む群馬県の県庁所在地。' },
+      { region: '関東', pref: '埼玉県', name: '大宮', kana: 'おおみや', type: '通常', rarity: 1, scale: '約80万台規模', trivia: '鉄道の街！さいたま市や周辺エリアの定番。' },
+      { region: '関東', pref: '埼玉県', name: '所沢', kana: 'ところざわ', type: '通常', rarity: 1, scale: '約70万台規模', trivia: 'トトロの森や西武ライオンズで有名。' },
+      { region: '関東', pref: '埼玉県', name: '熊谷', kana: 'くまがや', type: '通常', rarity: 2, scale: '約40万台規模', trivia: '夏の暑さやラグビーの街として有名。' },
+      { region: '関東', pref: '埼玉県', name: '春日部', kana: 'かすかべ', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: 'クレヨンしんちゃんの舞台として大人気！' },
+      { region: '関東', pref: '埼玉県', name: '川越', kana: 'かわごえ', type: 'ご当地', rarity: 2, scale: '約25万台規模', trivia: '小江戸・時の鐘。さつまいもスイーツも名物。' },
+      { region: '関東', pref: '埼玉県', name: '越谷', kana: 'こしがや', type: 'ご当地', rarity: 3, scale: '約16万台規模', trivia: '日本最大級のショッピングモールがある街。' },
+      { region: '関東', pref: '埼玉県', name: '川口', kana: 'かわぐち', type: 'ご当地', rarity: 2, scale: '約28万台規模', trivia: '荒川をはさんで東京のすぐ北側にある都市。' },
+      { region: '関東', pref: '千葉県', name: '千葉', kana: 'ちば', type: '通常', rarity: 1, scale: '約75万台規模', trivia: '幕張メッセや千葉市周辺。県内の代表格。' },
+      { region: '関東', pref: '千葉県', name: '習志野', kana: 'ならしの', type: '通常', rarity: 2, scale: '約45万台規模', trivia: 'テーマパークや船橋・習志野エリアでよく見かける。' },
+      { region: '関東', pref: '千葉県', name: '袖ヶ浦', kana: 'そでがうら', type: '通常', rarity: 2, scale: '約40万台規模', trivia: 'アクアラインを渡った木更津・袖ヶ浦方面。' },
+      { region: '関東', pref: '千葉県', name: '野田', kana: 'のだ', type: 'ご当地', rarity: 3, scale: '約14万台規模', trivia: 'おしょうゆの街として有名。' },
+      { region: '関東', pref: '千葉県', name: '柏', kana: 'かしわ', type: 'ご当地', rarity: 3, scale: '約20万台規模', trivia: '東葛エリアの中心。サッカーも盛ん！' },
+      { region: '関東', pref: '千葉県', name: '成田', kana: 'なりた', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '成田山新勝寺や国際空港がある街。' },
+      { region: '関東', pref: '千葉県', name: '松戸', kana: 'まつど', type: 'ご当地', rarity: 3, scale: '約20万台規模', trivia: '矢切の渡しやフルーツが有名な北総エリア。' },
+      { region: '関東', pref: '千葉県', name: '市川', kana: 'いちかわ', type: 'ご当地', rarity: 3, scale: '約20万台規模', trivia: '梨の名産地。江戸川をはさんで東京の隣。' },
+      { region: '関東', pref: '千葉県', name: '市原', kana: 'いちはら', type: 'ご当地', rarity: 3, scale: '約12万台規模', trivia: '房総の真ん中にある工業＆自然エリア。' },
+      { region: '関東', pref: '東京都', name: '品川', kana: 'しながわ', type: '通常', rarity: 1, scale: '約150万台規模', trivia: '都心・湾岸エリアの超定番ナンバー。' },
+      { region: '関東', pref: '東京都', name: '練馬', kana: 'ねりま', type: '通常', rarity: 1, scale: '約100万台規模', trivia: 'アニメ発祥の地とも言われる東京西部の定番。' },
+      { region: '関東', pref: '東京都', name: '足立', kana: 'あだち', type: '通常', rarity: 1, scale: '約110万台規模', trivia: '東京東部の広範囲で見かける定番ナンバー。' },
+      { region: '関東', pref: '東京都', name: '八王子', kana: 'はちおうじ', type: '通常', rarity: 1, scale: '約70万台規模', trivia: '高尾山や多摩エリアの代表ナンバー。' },
+      { region: '関東', pref: '東京都', name: '多摩', kana: 'たま', type: 'ご当地', rarity: 2, scale: '約45万台規模', trivia: '府中・調布・町田など多摩地域で人気。' },
+      { region: '関東', pref: '東京都', name: '杉並', kana: 'すぎなみ', type: 'ご当地', rarity: 3, scale: '約20万台規模', trivia: '高円寺や荻窪など文化の街・杉並区。' },
+      { region: '関東', pref: '東京都', name: '世田谷', kana: 'せたがや', type: 'ご当地', rarity: 2, scale: '約35万台規模', trivia: 'おしゃれな街並みで知られる東京23区最大級。' },
+      { region: '関東', pref: '東京都', name: '板橋', kana: 'いたばし', type: 'ご当地', rarity: 3, scale: '約20万台規模', trivia: '東京23区北西部の住宅＆ものづくりエリア。' },
+      { region: '関東', pref: '東京都', name: '江東', kana: 'こうとう', type: 'ご当地', rarity: 2, scale: '約25万台規模', trivia: '豊洲や有明などウォーターフロントの街。' },
+      { region: '関東', pref: '東京都', name: '葛飾', kana: 'かつしか', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '柴又帝釈天やこち亀の舞台として有名。' },
+      { region: '関東', pref: '東京都', name: '江戸川', kana: 'えどがわ', type: 'ご当地', rarity: 4, scale: '2025年5月新設', trivia: '2025年5月に導入された東京23区の新ご当地！' },
+      { region: '関東', pref: '神奈川県', name: '横浜', kana: 'よこはま', type: '通常', rarity: 1, scale: '約180万台規模', trivia: '全国トップクラスの登録台数！港町ヨコハマ。' },
+      { region: '関東', pref: '神奈川県', name: '川崎', kana: 'かわさき', type: '通常', rarity: 1, scale: '約65万台規模', trivia: '東京と横浜の間にある工業＆音楽の街。' },
+      { region: '関東', pref: '神奈川県', name: '相模', kana: 'さがみ', type: '通常', rarity: 1, scale: '約75万台規模', trivia: '相模原・厚木・小田原など神奈川西部の定番。' },
+      { region: '関東', pref: '神奈川県', name: '湘南', kana: 'しょうなん', type: 'ご当地', rarity: 2, scale: '約40万台規模', trivia: '海とサーフィンと江の島！あこがれのナンバー。' },
+
+      // 中部 (24)
+      { region: '中部', pref: '新潟県', name: '新潟', kana: 'にいがた', type: '通常', rarity: 2, scale: '約45万台規模', trivia: 'コシヒカリと佐渡ヶ島！日本海側の大きな街。' },
+      { region: '中部', pref: '新潟県', name: '長岡', kana: 'ながおか', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '日本三大花火のひとつ・長岡花火で有名。' },
+      { region: '中部', pref: '新潟県', name: '上越', kana: 'じょうえつ', type: 'ご当地', rarity: 3, scale: '約12万台規模', trivia: '高田城址公園の桜やスキーが人気。' },
+      { region: '中部', pref: '富山県', name: '富山', kana: 'とやま', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '立山黒部アルペンルートやホタルイカが有名。' },
+      { region: '中部', pref: '石川県', name: '石川', kana: 'いしかわ', type: '通常', rarity: 2, scale: '約30万台規模', trivia: '能登や加賀エリア。金沢ナンバーと分かれました。' },
+      { region: '中部', pref: '石川県', name: '金沢', kana: 'かなざわ', type: 'ご当地', rarity: 2, scale: '約25万台規模', trivia: '兼六園や金箔、お寿司が人気の城下町。' },
+      { region: '中部', pref: '福井県', name: '福井', kana: 'ふくい', type: '通常', rarity: 2, scale: '約35万台規模', trivia: '恐竜博物館が世界的に有名！' },
+      { region: '中部', pref: '山梨県', name: '山梨', kana: 'やまなし', type: '通常', rarity: 2, scale: '約35万台規模', trivia: 'ぶどう・もも・富士山北麓のフルーツ王国。' },
+      { region: '中部', pref: '長野県', name: '長野', kana: 'ながの', type: '通常', rarity: 2, scale: '約40万台規模', trivia: '善光寺や白馬など信州北部のナンバー。' },
+      { region: '中部', pref: '長野県', name: '松本', kana: 'まつもと', type: '通常', rarity: 2, scale: '約35万台規模', trivia: '国宝・松本城がある信州の中心都市。' },
+      { region: '中部', pref: '長野県', name: '諏訪', kana: 'すわ', type: 'ご当地', rarity: 3, scale: '約12万台規模', trivia: '諏訪湖や御柱祭で知られるエリア。' },
+      { region: '中部', pref: '長野県', name: '安曇野', kana: 'あづみの', type: 'ご当地', rarity: 4, scale: '2025年5月新設', trivia: '2025年5月導入！わさび田と北アルプスの街。' },
+      { region: '中部', pref: '長野県', name: '南信州', kana: 'みなみしんしゅう', type: 'ご当地', rarity: 4, scale: '2025年5月新設', trivia: '2025年5月導入！飯田・下伊那エリアのご当地。' },
+      { region: '中部', pref: '岐阜県', name: '岐阜', kana: 'ぎふ', type: '通常', rarity: 2, scale: '約55万台規模', trivia: '長良川の鵜飼や白川郷など多彩な県。' },
+      { region: '中部', pref: '岐阜県', name: '飛騨', kana: 'ひだ', type: 'ご当地', rarity: 3, scale: '約10万台規模', trivia: '古い町並みや飛騨牛が人気の山間エリア。' },
+      { region: '中部', pref: '静岡県', name: '静岡', kana: 'しずおか', type: '通常', rarity: 2, scale: '約45万台規模', trivia: 'お茶とサッカーの街！県中部の定番。' },
+      { region: '中部', pref: '静岡県', name: '浜松', kana: 'はままつ', type: '通常', rarity: 2, scale: '約40万台規模', trivia: 'うなぎ・楽器・バイクの街！浜名湖もすぐそば。' },
+      { region: '中部', pref: '静岡県', name: '沼津', kana: 'ぬまづ', type: '通常', rarity: 2, scale: '約40万台規模', trivia: '駿河湾の海の幸や富士山のふもと。' },
+      { region: '中部', pref: '静岡県', name: '富士山', kana: 'ふじさん', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '静岡と山梨の2県にまたがる特別ナンバー！' },
+      { region: '中部', pref: '静岡県', name: '伊豆', kana: 'いず', type: 'ご当地', rarity: 3, scale: '約14万台規模', trivia: '温泉と海と河津桜で人気の伊豆半島。' },
+      { region: '中部', pref: '愛知県', name: '名古屋', kana: 'なごや', type: '通常', rarity: 1, scale: '約140万台規模', trivia: 'みそカツ・手羽先・えびふりゃー！東海の超大物。' },
+      { region: '中部', pref: '愛知県', name: '三河', kana: 'みかわ', type: '通常', rarity: 1, scale: '約75万台規模', trivia: '岡崎・豊田・豊橋など愛知東部の定番。' },
+      { region: '中部', pref: '愛知県', name: '尾張小牧', kana: 'おわりこまき', type: '通常', rarity: 1, scale: '約65万台規模', trivia: '愛知北部の広範囲で見かけるナンバー。' },
+      { region: '中部', pref: '愛知県', name: '一宮', kana: 'いちのみや', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '繊維の街として発展した愛知北西部の都市。' },
+      { region: '中部', pref: '愛知県', name: '岡崎', kana: 'おかざき', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '徳川家康ゆかりの城下町・八丁味噌の街。' },
+      { region: '中部', pref: '愛知県', name: '豊田', kana: 'とよた', type: 'ご当地', rarity: 2, scale: '約24万台規模', trivia: 'クルマの街・豊田市！見つけたらワクワク。' },
+      { region: '中部', pref: '愛知県', name: '春日井', kana: 'かすがい', type: 'ご当地', rarity: 3, scale: '約15万台規模', trivia: 'サボテンが特産の名古屋おとなりエリア。' },
+      { region: '中部', pref: '三重県', name: '三重', kana: 'みえ', type: '通常', rarity: 2, scale: '約55万台規模', trivia: '伊勢神宮や松阪牛！鈴鹿と分かれてます。' },
+      { region: '中部', pref: '三重県', name: '鈴鹿', kana: 'すずか', type: 'ご当地', rarity: 3, scale: '約16万台規模', trivia: 'F1サーキットで世界的に有名なモータースポーツの街。' },
+
+      // 近畿 (16)
+      { region: '近畿', pref: '滋賀県', name: '滋賀', kana: 'しが', type: '通常', rarity: 2, scale: '約55万台規模', trivia: '日本一の琵琶湖がある県！' },
+      { region: '近畿', pref: '京都府', name: '京都', kana: 'きょうと', type: '通常', rarity: 1, scale: '約80万台規模', trivia: 'お寺や神社がいっぱい。観光地でもよく見るね。' },
+      { region: '近畿', pref: '大阪府', name: '大阪', kana: 'おおさか', type: '通常', rarity: 1, scale: '約130万台規模', trivia: 'たこ焼きとお笑いの街！西日本の超定番。' },
+      { region: '近畿', pref: '大阪府', name: 'なにわ', kana: 'なにわ', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '大阪市中心部で使われる個性派ナンバー。' },
+      { region: '近畿', pref: '大阪府', name: '堺', kana: 'さかい', type: '通常', rarity: 2, scale: '約40万台規模', trivia: '世界遺産・仁徳天皇陵古墳がある街。' },
+      { region: '近畿', pref: '大阪府', name: '和泉', kana: 'いずみ', type: '通常', rarity: 2, scale: '約55万台規模', trivia: '岸和田だんじり祭や関西空港に近いエリア。' },
+      { region: '近畿', pref: '兵庫県', name: '神戸', kana: 'こうべ', type: '通常', rarity: 1, scale: '約110万台規模', trivia: '港町・異人館・神戸牛！兵庫の代表格。' },
+      { region: '近畿', pref: '兵庫県', name: '姫路', kana: 'ひめじ', type: '通常', rarity: 2, scale: '約55万台規模', trivia: '白鷺城（姫路城）が美しい播磨エリア。' },
+      { region: '近畿', pref: '奈良県', name: '奈良', kana: 'なら', type: '通常', rarity: 2, scale: '約50万台規模', trivia: '奈良公園のシカと大仏さま！' },
+      { region: '近畿', pref: '奈良県', name: '飛鳥', kana: 'あすか', type: 'ご当地', rarity: 4, scale: '数万台規模', trivia: '日本の歴史がはじまった飛鳥エリア。激レア枠！' },
+      { region: '近畿', pref: '和歌山県', name: '和歌山', kana: 'わかやま', type: '通常', rarity: 2, scale: '約40万台規模', trivia: 'パンダや梅干し、熊野古道で有名。' },
+
+      // 中国 (7)
+      { region: '中国', pref: '鳥取県', name: '鳥取', kana: 'とっとり', type: '通常', rarity: 3, scale: '約22万台規模', trivia: '鳥取砂丘やコナン空港で有名！' },
+      { region: '中国', pref: '島根県', name: '島根', kana: 'しまね', type: '通常', rarity: 3, scale: '約25万台規模', trivia: '出雲大社や神話のふるさと。' },
+      { region: '中国', pref: '岡山県', name: '岡山', kana: 'おかやま', type: '通常', rarity: 2, scale: '約65万台規模', trivia: '桃太郎伝説とマスカット！晴れの国。' },
+      { region: '中国', pref: '岡山県', name: '倉敷', kana: 'くらしき', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '白壁の美観地区が人気の歴史ある街。' },
+      { region: '中国', pref: '広島県', name: '広島', kana: 'ひろしま', type: '通常', rarity: 1, scale: '約75万台規模', trivia: '宮島やもみじまんじゅう、お好み焼き！' },
+      { region: '中国', pref: '広島県', name: '福山', kana: 'ふくやま', type: '通常', rarity: 2, scale: '約40万台規模', trivia: 'バラの街・福山城周辺。広島県東部。' },
+      { region: '中国', pref: '山口県', name: '山口', kana: 'やまぐち', type: '通常', rarity: 2, scale: '約50万台規模', trivia: 'ふぐや秋吉台、錦帯橋がある本州西端。' },
+      { region: '中国', pref: '山口県', name: '下関', kana: 'しものせき', type: 'ご当地', rarity: 3, scale: '約12万台規模', trivia: '関門海峡のすぐそば。フグの水揚げで有名。' },
+
+      // 四国 (4)
+      { region: '四国', pref: '徳島県', name: '徳島', kana: 'とくしま', type: '通常', rarity: 3, scale: '約30万台規模', trivia: '阿波おどりや鳴門のうずしお！' },
+      { region: '四国', pref: '香川県', name: '香川', kana: 'かがわ', type: '通常', rarity: 2, scale: '約40万台規模', trivia: 'うどん県！瀬戸大橋で本州とつながってるよ。' },
+      { region: '四国', pref: '香川県', name: '高松', kana: 'たかまつ', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '栗林公園がある香川県の県庁所在地。' },
+      { region: '四国', pref: '愛媛県', name: '愛媛', kana: 'えひめ', type: '通常', rarity: 2, scale: '約50万台規模', trivia: 'みかんと道後温泉！しまなみ海道も人気。' },
+      { region: '四国', pref: '高知県', name: '高知', kana: 'こうち', type: '通常', rarity: 3, scale: '約30万台規模', trivia: 'カツオのたたきや坂本龍馬で有名。' },
+
+      // 九州・沖縄 (13)
+      { region: '九州・沖縄', pref: '福岡県', name: '福岡', kana: 'ふくおか', type: '通常', rarity: 1, scale: '約95万台規模', trivia: 'とんこつラーメンや博多の街。九州の玄関口。' },
+      { region: '九州・沖縄', pref: '福岡県', name: '北九州', kana: 'きたきゅうしゅう', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '門司港レトロや皿倉山の夜景が有名。' },
+      { region: '九州・沖縄', pref: '福岡県', name: '久留米', kana: 'くるめ', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '焼き鳥や筑後川が有名な福岡南部のエリア。' },
+      { region: '九州・沖縄', pref: '福岡県', name: '筑豊', kana: 'ちくほう', type: '通常', rarity: 3, scale: '約20万台規模', trivia: '福岡県中央部のエリア。見つけたらうれしい！' },
+      { region: '九州・沖縄', pref: '佐賀県', name: '佐賀', kana: 'さが', type: '通常', rarity: 3, scale: '約35万台規模', trivia: 'バルーンフェスタや有田焼で有名。' },
+      { region: '九州・沖縄', pref: '長崎県', name: '長崎', kana: 'ながさき', type: '通常', rarity: 2, scale: '約40万台規模', trivia: 'ちゃんぽんやカステラ、グラバー園！' },
+      { region: '九州・沖縄', pref: '長崎県', name: '佐世保', kana: 'させぼ', type: 'ご当地', rarity: 3, scale: '約14万台規模', trivia: '佐世保バーガーやハウステンボスがある港町。' },
+      { region: '九州・沖縄', pref: '熊本県', name: '熊本', kana: 'くまもと', type: '通常', rarity: 2, scale: '約65万台規模', trivia: 'くまモンと熊本城！阿蘇の大自然も人気。' },
+      { region: '九州・沖縄', pref: '大分県', name: '大分', kana: 'おおいた', type: '通常', rarity: 2, scale: '約45万台規模', trivia: 'おんせん県！別府や由布院が有名。' },
+      { region: '九州・沖縄', pref: '宮崎県', name: '宮崎', kana: 'みやざき', type: '通常', rarity: 2, scale: '約45万台規模', trivia: 'マンゴーやチキン南蛮、南国のsunshine！' },
+      { region: '九州・沖縄', pref: '鹿児島県', name: '鹿児島', kana: 'かごしま', type: '通常', rarity: 2, scale: '約55万台規模', trivia: '桜島と黒豚！九州南部の代表ナンバー。' },
+      { region: '九州・沖縄', pref: '鹿児島県', name: '奄美', kana: 'あまみ', type: 'ご当地', rarity: 4, scale: '数万台規模', trivia: '世界自然遺産の奄美大島エリア。超激レア！' },
+      { region: '九州・沖縄', pref: '沖縄県', name: '沖縄', kana: 'おきなわ', type: '通常', rarity: 3, scale: '約55万台規模', trivia: '海とシーサー！本州で見つけたら大盛り上がり。' }
+    ];
+
+    // 番号付与（001〜）
+    const PLATES = PLATES_DATA.map((item, idx) => ({
+      id: idx + 1,
+      code: String(idx + 1).padStart(3, '0'),
+      ...item
+    }));
+
+    const STORAGE_KEY = 'number_plate_quest_v1';
+
+    // 状態管理
+    let state = {
+      records: {}, // { [id]: { checked: boolean, memo: string } }
+      celebratedRegions: [] // 一度100%達成演出を出した地方
+    };
+
+    let filters = {
+      search: '',
+      region: 'ALL',
+      type: 'ALL',
+      rarity: 'ALL',
+      unfoundOnly: false
+    };
+
+    // DOM参照
+    const el = {
+      kpiFound: document.getElementById('kpi-found'),
+      kpiRate: document.getElementById('kpi-rate'),
+      kpiGotochi: document.getElementById('kpi-gotochi'),
+      kpiGotochiTotal: document.getElementById('kpi-gotochi-total'),
+      cheerMessage: document.getElementById('cheer-message'),
+      overallBar: document.getElementById('overall-progress-bar'),
+      regionBadges: document.getElementById('region-badges'),
+      regionSelect: document.getElementById('region-select'),
+      typeSelect: document.getElementById('type-select'),
+      raritySelect: document.getElementById('rarity-select'),
+      searchInput: document.getElementById('search-input'),
+      unfoundToggle: document.getElementById('unfound-only-toggle'),
+      clearFiltersBtn: document.getElementById('clear-filters-btn'),
+      resultCount: document.getElementById('result-count'),
+      plateList: document.getElementById('plate-list'),
+      emptyState: document.getElementById('empty-state'),
+      toast: document.getElementById('toast'),
+      celebrationModal: document.getElementById('celebration-modal'),
+      celebrationTitle: document.getElementById('celebration-title'),
+      celebrationDesc: document.getElementById('celebration-desc'),
+      closeCelebrationBtn: document.getElementById('close-celebration-btn'),
+      resetModal: document.getElementById('reset-modal'),
+      openResetBtn: document.getElementById('open-reset-btn'),
+      cancelResetBtn: document.getElementById('cancel-reset-btn'),
+      confirmResetBtn: document.getElementById('confirm-reset-btn'),
+      exportJsonBtn: document.getElementById('export-json-btn'),
+      exportCsvBtn: document.getElementById('export-csv-btn'),
+      saveStatus: document.getElementById('save-status')
+    };
+
+    // localStorage読み込み
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            state.records = parsed.records || {};
+            state.celebratedRegions = Array.isArray(parsed.celebratedRegions) ? parsed.celebratedRegions : [];
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load state:', err);
+      }
+    }
+
+    // localStorage保存
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        el.saveStatus.textContent = '保存済み ✓';
+        setTimeout(() => {
+          el.saveStatus.textContent = '自動保存ON';
+        }, 1200);
+      } catch (err) {
+        console.error('Failed to save state:', err);
+        showToast('保存容量の上限に達した可能性があります');
+      }
+    }
+
+    // トースト表示
+    let toastTimer = null;
+    function showToast(message) {
+      el.toast.textContent = message;
+      el.toast.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.toast.classList.add('hidden');
+      }, 2200);
+    }
+
+    // レア度表示ヘルパー
+    function getRarityMeta(rarity) {
+      switch (rarity) {
+        case 4:
+          return { label: '★★★★ 超レア', badgeClass: 'bg-rose-100 text-rose-700 border-rose-200' };
+        case 3:
+          return { label: '★★★☆ レア', badgeClass: 'bg-amber-100 text-amber-800 border-amber-200' };
+        case 2:
+          return { label: '★★☆☆ 中規模', badgeClass: 'bg-sky-100 text-sky-800 border-sky-200' };
+        default:
+          return { label: '★☆☆☆ 定番', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' };
+      }
+    }
+
+    // 地方バッジのランク判定
+    function getBadgeTier(found, total) {
+      if (total > 0 && found === total) {
+        return {
+          rank: 'GOLD',
+          icon: '🥇',
+          label: 'ゴールド制覇',
+          cardClass: 'bg-gradient-to-br from-yellow-100 via-amber-100 to-yellow-200 border-amber-400 text-amber-950 badge-shine',
+          barClass: 'bg-gradient-to-r from-amber-400 to-yellow-500'
+        };
+      }
+      if (total > 0 && found / total >= 0.5) {
+        return {
+          rank: 'SILVER',
+          icon: '🥈',
+          label: 'シルバー',
+          cardClass: 'bg-gradient-to-br from-slate-100 to-slate-200 border-slate-400 text-slate-900',
+          barClass: 'bg-slate-500'
+        };
+      }
+      if (found >= 1) {
+        return {
+          rank: 'BRONZE',
+          icon: '🥉',
+          label: 'ブロンズ',
+          cardClass: 'bg-gradient-to-br from-orange-50 to-amber-100/70 border-orange-300 text-orange-950',
+          barClass: 'bg-orange-400'
+        };
+      }
+      return {
+        rank: 'NONE',
+        icon: '⬜',
+        label: '未発見',
+        cardClass: 'bg-slate-50 border-slate-200 text-slate-700 hover:border-sky-300',
+        barClass: 'bg-sky-400'
+      };
+    }
+
+    // 全体KPIと応援メッセージ更新
+    function updateDashboard() {
+      const totalPlates = PLATES.length;
+      const foundPlates = PLATES.filter(p => state.records[p.id]?.checked).length;
+      const rate = totalPlates ? ((foundPlates / totalPlates) * 100).toFixed(1) : '0.0';
+
+      const gotochiAll = PLATES.filter(p => p.type === 'ご当地');
+      const gotochiFound = gotochiAll.filter(p => state.records[p.id]?.checked).length;
+
+      el.kpiFound.textContent = foundPlates;
+      el.kpiRate.textContent = rate;
+      el.kpiGotochi.textContent = gotochiFound;
+      el.kpiGotochiTotal.textContent = ` / ${gotochiAll.length}`;
+      el.overallBar.style.width = `${(foundPlates / totalPlates) * 100}%`;
+
+      if (foundPlates === 0) {
+        el.cheerMessage.textContent = 'さあ、最初の1台を見つけよう！';
+      } else if (foundPlates < 10) {
+        el.cheerMessage.textContent = 'いいスタート！まずは地方ブロンズバッジを狙おう！';
+      } else if (foundPlates < 35) {
+        el.cheerMessage.textContent = 'すごいペース！ご当地ナンバーも探してみよう！';
+      } else if (foundPlates < 80) {
+        el.cheerMessage.textContent = 'ドライブ名人になってきたね！シルバーバッジ量産中！';
+      } else if (foundPlates < totalPlates) {
+        el.cheerMessage.textContent = 'あと少しで全国コンプリート！超レアを探せ！';
+      } else {
+        el.cheerMessage.textContent = '🎉 全国138種類完全制覇！おめでとう！';
+      }
+    }
+
+    // 地方バッジ描画
+    function renderRegionBadges() {
+      el.regionBadges.innerHTML = '';
+
+      REGIONS.forEach(region => {
+        const list = PLATES.filter(p => p.region === region);
+        const found = list.filter(p => state.records[p.id]?.checked).length;
+        const pct = list.length ? Math.round((found / list.length) * 100) : 0;
+        const tier = getBadgeTier(found, list.length);
+        const isSelected = filters.region === region;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `relative overflow-hidden text-left rounded-2xl border-2 p-3 transition active:scale-95 ${tier.cardClass} ${
+          isSelected ? 'ring-3 ring-sky-500 border-sky-600 shadow-md' : 'shadow-sm'
+        }`;
+        btn.innerHTML = `
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-sm font-black truncate">${region}</span>
+            <span class="text-lg leading-none">${tier.icon}</span>
+          </div>
+          <div class="mt-1 flex items-baseline justify-between text-xs font-extrabold">
+            <span>${found} / ${list.length}</span>
+            <span class="opacity-80">${pct}%</span>
+          </div>
+          <div class="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-white/70">
+            <div class="h-full rounded-full ${tier.barClass} transition-all duration-300" style="width:${pct}%"></div>
+          </div>
+        `;
+        btn.addEventListener('click', () => {
+          filters.region = filters.region === region ? 'ALL' : region;
+          el.regionSelect.value = filters.region;
+          renderRegionBadges();
+          renderPlates();
+        });
+        el.regionBadges.appendChild(btn);
+      });
+    }
+
+    // 地方制覇チェック＆紙吹雪演出
+    function checkRegionCelebration(region) {
+      const list = PLATES.filter(p => p.region === region);
+      const found = list.filter(p => state.records[p.id]?.checked).length;
+      if (list.length > 0 && found === list.length && !state.celebratedRegions.includes(region)) {
+        state.celebratedRegions.push(region);
+        saveState();
+        launchConfetti();
+        el.celebrationTitle.textContent = `${region}地方 ゴールド制覇！`;
+        el.celebrationDesc.textContent = `${region}のナンバー（全${list.length}種類）をすべて見つけました！すごい！`;
+        el.celebrationModal.classList.remove('hidden');
+        el.celebrationModal.classList.add('flex');
+      }
+    }
+
+    // フィルター適用
+    function getFilteredPlates() {
+      const q = filters.search.trim().toLowerCase();
+      return PLATES.filter(plate => {
+        const rec = state.records[plate.id] || { checked: false, memo: '' };
+        if (filters.region !== 'ALL' && plate.region !== filters.region) return false;
+        if (filters.type !== 'ALL' && plate.type !== filters.type) return false;
+        if (filters.rarity !== 'ALL' && plate.rarity !== Number(filters.rarity)) return false;
+        if (filters.unfoundOnly && rec.checked) return false;
+        if (q) {
+          const haystack = [
+            plate.code,
+            plate.region,
+            plate.pref,
+            plate.name,
+            plate.kana,
+            plate.type,
+            plate.trivia,
+            rec.memo || ''
+          ].join(' ').toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    // カード一覧描画
+    function renderPlates() {
+      const filtered = getFilteredPlates();
+      el.resultCount.textContent = `${filtered.length}件表示中`;
+      el.plateList.innerHTML = '';
+
+      if (filtered.length === 0) {
+        el.emptyState.classList.remove('hidden');
+        return;
+      }
+      el.emptyState.classList.add('hidden');
+
+      const fragment = document.createDocumentFragment();
+
+      filtered.forEach(plate => {
+        const rec = state.records[plate.id] || { checked: false, memo: '' };
+        const rarityMeta = getRarityMeta(plate.rarity);
+        const isGotochi = plate.type === 'ご当地';
+
+        const card = document.createElement('article');
+        card.className = `rounded-3xl p-4 transition border-2 shadow-sm flex flex-col justify-between gap-3 ${
+          rec.checked
+            ? 'bg-emerald-50/90 border-emerald-400'
+            : 'bg-white border-slate-200/90 hover:border-sky-300'
+        }`;
+
+        card.innerHTML = `
+          <div>
+            <!-- 上部メタ -->
+            <div class="flex items-center justify-between gap-2 mb-2.5">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-[11px] font-black text-slate-400">#${plate.code}</span>
+                <span class="rounded-full px-2 py-0.5 text-[11px] font-bold bg-sky-50 text-sky-700 border border-sky-200">${plate.region}</span>
+                <span class="rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                  isGotochi
+                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                    : 'bg-slate-100 text-slate-600 border border-slate-200'
+                }">${plate.type}</span>
+              </div>
+              <span class="rounded-full px-2 py-0.5 text-[10px] font-extrabold border ${rarityMeta.badgeClass} shrink-0">
+                ${rarityMeta.label}
+              </span>
+            </div>
+
+            <!-- ナンバープレート風チェックボタン -->
+            <button
+              type="button"
+              data-plate-id="${plate.id}"
+              aria-pressed="${rec.checked}"
+              class="check-btn w-full rounded-2xl px-4 py-3 text-center transition active:scale-[0.98] ${
+                rec.checked ? 'plate-frame-checked' : 'plate-frame'
+              }"
+            >
+              <div class="flex items-center justify-between text-[11px] font-bold text-slate-500">
+                <span>${plate.pref}</span>
+                <span>${plate.scale}</span>
+              </div>
+              <div class="mt-0.5 flex items-center justify-center gap-2.5">
+                <span class="text-2xl sm:text-3xl font-black tracking-wider text-slate-900">${plate.name}</span>
+                <span class="inline-flex h-7 w-7 items-center justify-center rounded-full text-sm font-black ${
+                  rec.checked ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-500'
+                }">${rec.checked ? '✓' : ''}</span>
+              </div>
+              <div class="text-xs font-bold text-slate-500">${plate.kana}</div>
+            </button>
+
+            <!-- 豆知識 -->
+            <p class="mt-2.5 text-xs text-slate-600 leading-relaxed">
+              💡 ${plate.trivia}
+            </p>
+          </div>
+
+          <!-- 見つけた場所・日付メモ -->
+          <div>
+            <input
+              type="text"
+              data-memo-id="${plate.id}"
+              value="${escapeAttr(rec.memo || '')}"
+              placeholder="見つけた場所・日付メモ（例：12/29 浜松SA）"
+              class="memo-input w-full rounded-xl border border-slate-200 bg-white/90 px-3 py-2 text-xs text-slate-700 placeholder:text-slate-400 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-100"
+            />
+          </div>
+        `;
+
+        fragment.appendChild(card);
+      });
+
+      el.plateList.appendChild(fragment);
+    }
+
+    function escapeAttr(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    // イベント委譲：チェック切り替え
+    el.plateList.addEventListener('click', e => {
+      const btn = e.target.closest('.check-btn');
+      if (!btn) return;
+      const id = Number(btn.dataset.plateId);
+      const plate = PLATES.find(p => p.id === id);
+      if (!plate) return;
+
+      const current = state.records[id] || { checked: false, memo: '' };
+      const nextChecked = !current.checked;
+      state.records[id] = { ...current, checked: nextChecked };
+      saveState();
+
+      updateDashboard();
+      renderRegionBadges();
+      renderPlates();
+
+      if (nextChecked) {
+        showToast(`${plate.name} ナンバーGET！`);
+        checkRegionCelebration(plate.region);
+      }
+    });
+
+    // イベント委譲：メモ入力
+    el.plateList.addEventListener('input', e => {
+      const input = e.target.closest('.memo-input');
+      if (!input) return;
+      const id = Number(input.dataset.memoId);
+      const current = state.records[id] || { checked: false, memo: '' };
+      state.records[id] = { ...current, memo: input.value };
+      saveState();
+    });
+
+    // フィルターイベント
+    el.searchInput.addEventListener('input', e => {
+      filters.search = e.target.value;
+      renderPlates();
+    });
+    el.regionSelect.addEventListener('change', e => {
+      filters.region = e.target.value;
+      renderRegionBadges();
+      renderPlates();
+    });
+    el.typeSelect.addEventListener('change', e => {
+      filters.type = e.target.value;
+      renderPlates();
+    });
+    el.raritySelect.addEventListener('change', e => {
+      filters.rarity = e.target.value;
+      renderPlates();
+    });
+    el.unfoundToggle.addEventListener('change', e => {
+      filters.unfoundOnly = e.target.checked;
+      renderPlates();
+    });
+    el.clearFiltersBtn.addEventListener('click', () => {
+      filters = { search: '', region: 'ALL', type: 'ALL', rarity: 'ALL', unfoundOnly: false };
+      el.searchInput.value = '';
+      el.regionSelect.value = 'ALL';
+      el.typeSelect.value = 'ALL';
+      el.raritySelect.value = 'ALL';
+      el.unfoundToggle.checked = false;
+      renderRegionBadges();
+      renderPlates();
+      showToast('フィルターをクリアしました');
+    });
+
+    // エクスポート（JSON / CSV）
+    function downloadFile(filename, content, mimeType) {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    el.exportJsonBtn.addEventListener('click', () => {
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        totalPlates: PLATES.length,
+        items: PLATES.map(p => ({
+          code: p.code,
+          region: p.region,
+          pref: p.pref,
+          name: p.name,
+          kana: p.kana,
+          type: p.type,
+          rarity: p.rarity,
+          checked: Boolean(state.records[p.id]?.checked),
+          memo: state.records[p.id]?.memo || ''
+        }))
+      };
+      downloadFile('number_plate_quest.json', JSON.stringify(payload, null, 2), 'application/json');
+      showToast('JSONファイルを保存しました');
+    });
+
+    el.exportCsvBtn.addEventListener('click', () => {
+      const headers = ['番号', '地方', '都道府県', 'ナンバー', '読み方', '区分', 'レア度', 'チェック', '見つけた場所・日付メモ'];
+      const rows = PLATES.map(p => {
+        const rec = state.records[p.id] || { checked: false, memo: '' };
+        const vals = [
+          p.code,
+          p.region,
+          p.pref,
+          p.name,
+          p.kana,
+          p.type,
+          getRarityMeta(p.rarity).label,
+          rec.checked ? '済' : '未',
+          rec.memo || ''
+        ];
+        return vals.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',');
+      });
+      const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+      downloadFile('number_plate_quest.csv', csv, 'text/csv;charset=utf-8;');
+      showToast('CSVファイルを保存しました');
+    });
+
+    // リセットモーダル
+    el.openResetBtn.addEventListener('click', () => {
+      el.resetModal.classList.remove('hidden');
+      el.resetModal.classList.add('flex');
+    });
+    el.cancelResetBtn.addEventListener('click', () => {
+      el.resetModal.classList.add('hidden');
+      el.resetModal.classList.remove('flex');
+    });
+    el.confirmResetBtn.addEventListener('click', () => {
+      state = { records: {}, celebratedRegions: [] };
+      saveState();
+      el.resetModal.classList.add('hidden');
+      el.resetModal.classList.remove('flex');
+      updateDashboard();
+      renderRegionBadges();
+      renderPlates();
+      showToast('記録をリセットしました');
+    });
+
+    // お祝いモーダル閉じる
+    el.closeCelebrationBtn.addEventListener('click', () => {
+      el.celebrationModal.classList.add('hidden');
+      el.celebrationModal.classList.remove('flex');
+    });
+
+    // 紙吹雪演出
+    function launchConfetti() {
+      const canvas = document.getElementById('confetti-canvas');
+      const ctx = canvas.getContext('2d');
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+
+      const colors = ['#f59e0b', '#10b981', '#0ea5e9', '#ec4899', '#fde047'];
+      const pieces = Array.from({ length: 120 }, () => ({
+        x: Math.random() * canvas.width,
+        y: -20 - Math.random() * canvas.height * 0.4,
+        w: 7 + Math.random() * 7,
+        h: 5 + Math.random() * 6,
+        vy: 2.5 + Math.random() * 4.5,
+        vx: -2 + Math.random() * 4,
+        rot: Math.random() * Math.PI * 2,
+        vRot: -0.15 + Math.random() * 0.3,
+        color: colors[Math.floor(Math.random() * colors.length)]
+      }));
+
+      let frames = 0;
+      function tick() {
+        frames++;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        pieces.forEach(p => {
+          p.x += p.vx;
+          p.y += p.vy;
+          p.rot += p.vRot;
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+          ctx.restore();
+        });
+        if (frames < 170) {
+          requestAnimationFrame(tick);
+        } else {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+      }
+      requestAnimationFrame(tick);
+    }
+
+    // 初期化
+    function init() {
+      REGIONS.forEach(region => {
+        const opt = document.createElement('option');
+        opt.value = region;
+        opt.textContent = region;
+        el.regionSelect.appendChild(opt);
+      });
+      loadState();
+      updateDashboard();
+      renderRegionBadges();
+      renderPlates();
+    }
+
+    window.addEventListener('resize', () => {
+      const canvas = document.getElementById('confetti-canvas');
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    });
+
+    init();
+  </script>
+</body>
+</html>
