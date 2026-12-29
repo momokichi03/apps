@@ -57,6 +57,30 @@
       animation: shine 3.4s infinite;
     }
 
+    /* 日本地図 */
+    #japan-map path { stroke: #fff; stroke-width: 0.7; cursor: pointer; transition: fill .4s; outline: none; }
+    #japan-map path:focus-visible, #japan-map path.selected { stroke: #0369a1; stroke-width: 2; }
+
+    #town-svg g:focus:not(:focus-visible) { outline: none; }
+
+    /* 発見演出 */
+    @keyframes plate-pop {
+      0% { transform: scale(.2) rotate(-14deg); opacity: 0; }
+      60% { transform: scale(1.12) rotate(3deg); opacity: 1; }
+      100% { transform: scale(1) rotate(0); }
+    }
+    @keyframes rays-spin { to { transform: rotate(360deg); } }
+    .plate-pop { animation: plate-pop .5s cubic-bezier(.2,.8,.3,1) both; }
+    .rays {
+      position: fixed; pointer-events: none; left: 50%; top: 50%; width: 180vmax; height: 180vmax;
+      margin: -90vmax 0 0 -90vmax; border-radius: 50%; opacity: .35;
+      background: repeating-conic-gradient(var(--ray) 0 10deg, transparent 10deg 20deg);
+      animation: rays-spin 18s linear infinite;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .plate-pop, .rays, .badge-shine::after { animation: none; }
+    }
+
     /* 紙吹雪キャンバス */
     #confetti-canvas {
       position: fixed;
@@ -71,6 +95,17 @@
 
   <!-- トースト通知 -->
   <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2.5 rounded-full bg-slate-900/95 text-white text-sm font-bold shadow-xl border border-white/15 transition-all"></div>
+
+  <!-- 発見演出（タップで閉じる） -->
+  <div id="find-overlay" role="status" class="fixed inset-0 z-50 hidden overflow-y-auto overflow-x-hidden bg-slate-900/75 p-3 cursor-pointer"></div>
+
+  <!-- クイズ -->
+  <div id="quiz-modal" role="dialog" aria-modal="true" aria-label="ご当地クイズ" class="fixed inset-0 z-50 hidden overflow-y-auto bg-slate-900/75 p-3">
+    <div class="relative m-auto w-full max-w-sm rounded-3xl bg-white p-4 text-center shadow-2xl">
+      <button type="button" data-quiz="close" aria-label="クイズを閉じる" class="absolute right-2 top-1 h-10 w-10 text-xl font-black text-slate-400">×</button>
+      <div id="quiz-body"></div>
+    </div>
+  </div>
 
   <!-- お祝いモーダル（100%達成時） -->
   <div id="celebration-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/55 backdrop-blur-sm p-4">
@@ -127,6 +162,10 @@
           <button id="export-json-btn" class="rounded-xl bg-white/95 px-3 py-2 text-xs font-bold text-sky-800 shadow hover:bg-white active:scale-95 transition">
             JSON保存
           </button>
+          <button id="import-json-btn" class="rounded-xl bg-white/95 px-3 py-2 text-xs font-bold text-sky-800 shadow hover:bg-white active:scale-95 transition">
+            JSON読込
+          </button>
+          <input id="import-json-input" type="file" accept=".json,application/json" class="hidden" />
           <button id="export-csv-btn" class="rounded-xl bg-white/95 px-3 py-2 text-xs font-bold text-emerald-800 shadow hover:bg-white active:scale-95 transition">
             CSV保存
           </button>
@@ -158,6 +197,18 @@
         </div>
       </div>
 
+      <!-- レベル -->
+      <div class="mt-3 rounded-2xl bg-white/20 border border-white/25 p-3 sm:p-4">
+        <div class="flex items-center justify-between gap-2">
+          <p class="font-black text-sm sm:text-lg"><span id="level-icon"></span> Lv.<span id="level-num"></span> <span id="level-title"></span></p>
+          <p class="text-xs font-bold shrink-0"><span id="level-points"></span> pt</p>
+        </div>
+        <div class="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-white/25">
+          <div id="level-bar" class="h-full rounded-full bg-amber-300 transition-all duration-500" style="width:0%"></div>
+        </div>
+        <p id="level-next" class="mt-1 text-[11px] font-bold text-sky-50"></p>
+      </div>
+
       <!-- 全体プログレスバー＆応援メッセージ -->
       <div class="mt-4">
         <div class="flex items-center justify-between text-xs font-bold mb-1.5">
@@ -169,6 +220,68 @@
         </div>
       </div>
     </header>
+
+    <!-- みんなの街（見つけた車が走る） -->
+    <section class="rounded-3xl bg-white/90 p-4 sm:p-5 shadow-md border border-sky-100">
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <h2 class="text-base sm:text-lg font-black text-slate-900">🏙️ みんなの街 <span id="town-count" class="text-sm text-emerald-700"></span></h2>
+        <button id="town-shuffle" type="button" class="hidden rounded-xl bg-sky-100 px-3 py-2 text-xs font-bold text-sky-800 active:scale-95 transition">🔀 車を入れかえる</button>
+      </div>
+      <div id="town" class="relative overflow-hidden rounded-2xl border border-sky-200" style="height:380px">
+        <svg id="town-svg" class="block h-full w-full select-none" role="group" aria-label="見つけた車が走る街"></svg>
+        <p id="town-empty" class="absolute inset-x-4 bottom-8 rounded-2xl bg-white/95 p-3 text-center text-sm font-black text-slate-700">ナンバーを見つけると、その車がここを走るよ！</p>
+        <div id="town-bubble" class="absolute hidden w-64 rounded-2xl border-[3px] border-sky-400 bg-white p-3 pr-9 shadow-xl" aria-live="polite"></div>
+      </div>
+      <p class="mt-2 text-xs font-bold text-slate-500">👆 車にさわると、見つけた日や場所が見られるよ</p>
+    </section>
+
+    <!-- 台数カウント -->
+    <section class="rounded-3xl bg-white/90 p-4 sm:p-5 shadow-md border border-sky-100">
+      <h2 class="text-base sm:text-lg font-black text-slate-900">🚙 台数カウント <span id="count-total" class="text-sm text-emerald-700"></span></h2>
+      <div id="count-types" class="mt-3 grid grid-cols-4 sm:grid-cols-7 gap-1.5"></div>
+      <div id="count-colors" class="mt-3 grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-1.5"></div>
+      <p id="count-detail" class="mt-3 rounded-2xl bg-sky-50 border border-sky-200 p-3 text-sm font-bold text-slate-600" aria-live="polite"></p>
+    </section>
+
+    <!-- ご当地クイズ -->
+    <section class="rounded-3xl bg-gradient-to-r from-amber-100 to-orange-100 p-4 sm:p-5 shadow-md border border-amber-200 flex items-center justify-between gap-3">
+      <div>
+        <h2 class="text-base sm:text-lg font-black text-slate-900">🧠 ご当地クイズ</h2>
+        <p id="quiz-stats" class="mt-0.5 text-xs font-bold text-slate-600"></p>
+      </div>
+      <button id="quiz-start" type="button" class="shrink-0 rounded-2xl bg-orange-600 px-5 py-3 text-sm font-black text-white shadow active:scale-95 transition">ちょうせん！</button>
+    </section>
+
+    <!-- 見つけたときの設定 -->
+    <section class="rounded-3xl bg-white/90 p-4 shadow-md border border-sky-100">
+      <div class="flex flex-wrap gap-2">
+        <label class="inline-flex items-center gap-2 cursor-pointer select-none rounded-2xl bg-sky-50 px-3.5 py-2 border border-sky-200 text-xs sm:text-sm font-bold text-sky-900">
+          <input id="geo-toggle" type="checkbox" class="h-4 w-4 accent-sky-600" />📍 見つけた場所を自動で入れる
+        </label>
+        <label class="inline-flex items-center gap-2 cursor-pointer select-none rounded-2xl bg-sky-50 px-3.5 py-2 border border-sky-200 text-xs sm:text-sm font-bold text-sky-900">
+          <input id="sound-toggle" type="checkbox" class="h-4 w-4 accent-sky-600" />🔊 効果音
+        </label>
+      </div>
+      <p class="mt-2 text-[11px] text-slate-500 leading-relaxed">
+        ONにすると、ナンバーを見つけたときの現在地を地図サービス（OpenStreetMap）に送り、市町村と近くの施設名を調べます。運転中の操作は、同乗者の方にお願いしてください。
+      </p>
+    </section>
+
+    <!-- 日本地図 -->
+    <section class="rounded-3xl bg-white/90 p-4 sm:p-5 shadow-md border border-sky-100">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-base sm:text-lg font-black text-slate-900">🗾 発見マップ <span id="map-count" class="text-sm text-emerald-700"></span></h2>
+        <div class="flex items-center gap-2.5 text-[11px] font-bold text-slate-600">
+          <span><i class="inline-block h-3 w-3 rounded-sm align-[-2px]" style="background:#cbd5e1"></i> まだ</span>
+          <span><i class="inline-block h-3 w-3 rounded-sm align-[-2px]" style="background:#34d399"></i> 発見</span>
+          <span><i class="inline-block h-3 w-3 rounded-sm align-[-2px]" style="background:#fbbf24"></i> 制覇</span>
+        </div>
+      </div>
+      <div class="sm:grid sm:grid-cols-2 sm:gap-4 sm:items-center">
+        <svg id="japan-map" class="mx-auto mt-2 w-full max-w-md" role="group" aria-label="都道府県ごとの発見マップ"></svg>
+        <div id="map-info" class="mt-2 rounded-2xl bg-sky-50 border border-sky-200 p-3 text-sm" aria-live="polite"></div>
+      </div>
+    </section>
 
     <!-- 地方ごとの制覇バッジ（8地方） -->
     <section class="rounded-3xl bg-white/90 p-4 sm:p-5 shadow-md border border-sky-100">
@@ -245,6 +358,11 @@
       <p class="mt-2 text-base font-black text-slate-800">条件に合うナンバーが見つかりませんでした</p>
       <p class="mt-1 text-sm text-slate-500">検索ワードやフィルターを変えてみてください。</p>
     </div>
+
+    <footer class="text-center text-[11px] text-slate-500 leading-relaxed">
+      地名・施設名：© <a class="underline" href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a><br />
+      地図：<a class="underline" href="https://github.com/VictorCazanave/svg-maps">svg-maps</a>（<a class="underline" href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）
+    </footer>
   </div>
 
   <script>
@@ -269,7 +387,7 @@
      * rarity: 4 (★★★★ 超レア) | 3 (★★★☆ レア) | 2 (★★☆☆ 中規模) | 1 (★☆☆☆ 定番)
      */
     const PLATES_DATA = [
-      // 北海道 (8)
+      // 北海道
       { region: '北海道', pref: '北海道', name: '札幌', kana: 'さっぽろ', type: '通常', rarity: 1, scale: '約150万台規模', trivia: '道央エリアの定番。雪まつりや時計台の街！' },
       { region: '北海道', pref: '北海道', name: '函館', kana: 'はこだて', type: '通常', rarity: 2, scale: '約25万台規模', trivia: '夜景とイカ飯が有名。本州から一番近い北海道！' },
       { region: '北海道', pref: '北海道', name: '旭川', kana: 'あさひかわ', type: '通常', rarity: 2, scale: '約35万台規模', trivia: '旭山動物園で有名。ラーメンもおいしいよ。' },
@@ -278,30 +396,34 @@
       { region: '北海道', pref: '北海道', name: '帯広', kana: 'おびひろ', type: '通常', rarity: 2, scale: '約22万台規模', trivia: '十勝エリアの親ナンバー。豚丼とスイーツが人気。' },
       { region: '北海道', pref: '北海道', name: '北見', kana: 'きたみ', type: '通常', rarity: 3, scale: '約15万台規模', trivia: 'オホーツク海側。流氷や玉ねぎ生産が日本トップ級。' },
       { region: '北海道', pref: '北海道', name: '知床', kana: 'しれとこ', type: 'ご当地', rarity: 4, scale: '数万台規模', trivia: '世界自然遺産の知床エリア。見つけたら超激レア！' },
+      { id: 130, region: '北海道', pref: '北海道', name: '苫小牧', kana: 'とまこまい', type: 'ご当地', rarity: 4, scale: '2020年登場', trivia: '製紙とアイスホッケーの街。ホッキ貝も名物！' },
       { region: '北海道', pref: '北海道', name: '十勝', kana: 'とかち', type: 'ご当地', rarity: 4, scale: '2025年5月新設', trivia: '2025年5月に導入された新しいご当地ナンバー！' },
 
-      // 東北 (10)
+      // 東北
       { region: '東北', pref: '青森県', name: '青森', kana: 'あおもり', type: '通常', rarity: 2, scale: '約30万台規模', trivia: 'ねぶた祭やリンゴで有名。本州最北端の県。' },
-      { region: '東北', pref: '青森県', name: '八戸', kana: 'はちのへ', type: 'ご当地', rarity: 3, scale: '約15万台規模', trivia: '朝市やウミネコが有名。太平洋側の港町。' },
+      { region: '東北', pref: '青森県', name: '八戸', kana: 'はちのへ', type: '通常', rarity: 3, scale: '約15万台規模', trivia: '朝市やウミネコが有名。太平洋側の港町。' },
+      { id: 131, region: '東北', pref: '青森県', name: '弘前', kana: 'ひろさき', type: 'ご当地', rarity: 4, scale: '2020年登場', trivia: '弘前城の桜とりんごで有名！' },
       { region: '東北', pref: '岩手県', name: '岩手', kana: 'いわて', type: '通常', rarity: 2, scale: '約35万台規模', trivia: 'わんこそばや大谷翔平選手の出身地として人気。' },
+      { id: 132, region: '東北', pref: '岩手県', name: '盛岡', kana: 'もりおか', type: 'ご当地', rarity: 3, scale: '2014年登場', trivia: 'わんこそば・冷麺・じゃじゃ麺の三大麺の街！' },
       { region: '東北', pref: '岩手県', name: '平泉', kana: 'ひらいずみ', type: 'ご当地', rarity: 4, scale: '数万台規模', trivia: '世界遺産・中尊寺金色堂がある歴史エリア。' },
       { region: '東北', pref: '宮城県', name: '宮城', kana: 'みやぎ', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '牛タンや松島が有名。仙台ナンバーと分かれました。' },
-      { region: '東北', pref: '宮城県', name: '仙台', kana: 'せんだい', type: '通常', rarity: 1, scale: '約60万台規模', trivia: '杜の都・仙台市周辺。伊達政宗のゆかりの地。' },
+      { region: '東北', pref: '宮城県', name: '仙台', kana: 'せんだい', type: 'ご当地', rarity: 1, scale: '約60万台規模', trivia: '杜の都・仙台市周辺。伊達政宗のゆかりの地。' },
       { region: '東北', pref: '秋田県', name: '秋田', kana: 'あきた', type: '通常', rarity: 2, scale: '約35万台規模', trivia: 'なまはげや秋田犬、きりたんぽが有名！' },
       { region: '東北', pref: '山形県', name: '山形', kana: 'やまがた', type: '通常', rarity: 2, scale: '約30万台規模', trivia: 'さくらんぼや蔵王の樹氷が人気。' },
-      { region: '東北', pref: '山形県', name: '庄内', kana: 'しょうない', type: 'ご当地', rarity: 3, scale: '約12万台規模', trivia: '出羽三山や日本海の幸が豊かなエリア。' },
+      { region: '東北', pref: '山形県', name: '庄内', kana: 'しょうない', type: '通常', rarity: 3, scale: '約12万台規模', trivia: '出羽三山や日本海の幸が豊かなエリア。' },
       { region: '東北', pref: '福島県', name: '福島', kana: 'ふくしま', type: '通常', rarity: 2, scale: '約35万台規模', trivia: '桃や赤べこが有名。会津・いわき・郡山と分かれました。' },
       { region: '東北', pref: '福島県', name: '会津', kana: 'あいづ', type: 'ご当地', rarity: 3, scale: '約12万台規模', trivia: '鶴ヶ城や白虎隊の歴史が残る会津地方。' },
       { region: '東北', pref: '福島県', name: '郡山', kana: 'こおりやま', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '東北の交通の要衝。猪苗代湖も近いよ。' },
-      { region: '東北', pref: '福島県', name: 'いわき', kana: 'いわき', type: 'ご当地', rarity: 3, scale: '約15万台規模', trivia: 'スパリゾートハワイアンズや太平洋の海が人気。' },
+      { id: 133, region: '東北', pref: '福島県', name: '白河', kana: 'しらかわ', type: 'ご当地', rarity: 4, scale: '2020年登場', trivia: '東北の玄関口「白河の関」と白河ラーメンの街。' },
+      { region: '東北', pref: '福島県', name: 'いわき', kana: 'いわき', type: '通常', rarity: 3, scale: '約15万台規模', trivia: 'スパリゾートハワイアンズや太平洋の海が人気。' },
 
-      // 関東 (33)
+      // 関東
       { region: '関東', pref: '茨城県', name: '水戸', kana: 'みと', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '偕楽園や納豆で有名。茨城県の中心エリア。' },
       { region: '関東', pref: '茨城県', name: '土浦', kana: 'つちうら', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '霞ヶ浦や筑波山周辺。つくばナンバーと分かれました。' },
       { region: '関東', pref: '茨城県', name: 'つくば', kana: 'つくば', type: 'ご当地', rarity: 2, scale: '約30万台規模', trivia: 'ロケットや科学の街。研究学園都市として有名。' },
       { region: '関東', pref: '栃木県', name: '宇都宮', kana: 'うつのみや', type: '通常', rarity: 2, scale: '約45万台規模', trivia: 'ギョーザの街！栃木県の多くの地域で使われます。' },
       { region: '関東', pref: '栃木県', name: '那須', kana: 'なす', type: 'ご当地', rarity: 3, scale: '約12万台規模', trivia: '牧場や温泉、高原リゾートで人気のエリア。' },
-      { region: '関東', pref: '栃木県', name: 'とちぎ', kana: 'とちぎ', type: 'ご当地', rarity: 3, scale: '約15万台規模', trivia: '蔵の街・栃木市周辺のご当地ナンバー。' },
+      { region: '関東', pref: '栃木県', name: 'とちぎ', kana: 'とちぎ', type: '通常', rarity: 3, scale: '約15万台規模', trivia: '蔵の街・栃木市周辺のご当地ナンバー。' },
       { region: '関東', pref: '栃木県', name: '日光', kana: 'にっこう', type: 'ご当地', rarity: 4, scale: '2025年5月新設', trivia: '2025年5月に導入された世界遺産・日光のナンバー！' },
       { region: '関東', pref: '群馬県', name: '群馬', kana: 'ぐんま', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '草津温泉やぐんまちゃん。高崎・前橋と分かれました。' },
       { region: '関東', pref: '群馬県', name: '高崎', kana: 'たかさき', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: 'だるまと新幹線が交わる商都・高崎。' },
@@ -309,24 +431,25 @@
       { region: '関東', pref: '埼玉県', name: '大宮', kana: 'おおみや', type: '通常', rarity: 1, scale: '約80万台規模', trivia: '鉄道の街！さいたま市や周辺エリアの定番。' },
       { region: '関東', pref: '埼玉県', name: '所沢', kana: 'ところざわ', type: '通常', rarity: 1, scale: '約70万台規模', trivia: 'トトロの森や西武ライオンズで有名。' },
       { region: '関東', pref: '埼玉県', name: '熊谷', kana: 'くまがや', type: '通常', rarity: 2, scale: '約40万台規模', trivia: '夏の暑さやラグビーの街として有名。' },
-      { region: '関東', pref: '埼玉県', name: '春日部', kana: 'かすかべ', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: 'クレヨンしんちゃんの舞台として大人気！' },
+      { region: '関東', pref: '埼玉県', name: '春日部', kana: 'かすかべ', type: '通常', rarity: 3, scale: '約18万台規模', trivia: 'クレヨンしんちゃんの舞台として大人気！' },
       { region: '関東', pref: '埼玉県', name: '川越', kana: 'かわごえ', type: 'ご当地', rarity: 2, scale: '約25万台規模', trivia: '小江戸・時の鐘。さつまいもスイーツも名物。' },
       { region: '関東', pref: '埼玉県', name: '越谷', kana: 'こしがや', type: 'ご当地', rarity: 3, scale: '約16万台規模', trivia: '日本最大級のショッピングモールがある街。' },
       { region: '関東', pref: '埼玉県', name: '川口', kana: 'かわぐち', type: 'ご当地', rarity: 2, scale: '約28万台規模', trivia: '荒川をはさんで東京のすぐ北側にある都市。' },
       { region: '関東', pref: '千葉県', name: '千葉', kana: 'ちば', type: '通常', rarity: 1, scale: '約75万台規模', trivia: '幕張メッセや千葉市周辺。県内の代表格。' },
       { region: '関東', pref: '千葉県', name: '習志野', kana: 'ならしの', type: '通常', rarity: 2, scale: '約45万台規模', trivia: 'テーマパークや船橋・習志野エリアでよく見かける。' },
       { region: '関東', pref: '千葉県', name: '袖ヶ浦', kana: 'そでがうら', type: '通常', rarity: 2, scale: '約40万台規模', trivia: 'アクアラインを渡った木更津・袖ヶ浦方面。' },
-      { region: '関東', pref: '千葉県', name: '野田', kana: 'のだ', type: 'ご当地', rarity: 3, scale: '約14万台規模', trivia: 'おしょうゆの街として有名。' },
+      { region: '関東', pref: '千葉県', name: '野田', kana: 'のだ', type: '通常', rarity: 3, scale: '約14万台規模', trivia: 'おしょうゆの街として有名。' },
       { region: '関東', pref: '千葉県', name: '柏', kana: 'かしわ', type: 'ご当地', rarity: 3, scale: '約20万台規模', trivia: '東葛エリアの中心。サッカーも盛ん！' },
       { region: '関東', pref: '千葉県', name: '成田', kana: 'なりた', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '成田山新勝寺や国際空港がある街。' },
       { region: '関東', pref: '千葉県', name: '松戸', kana: 'まつど', type: 'ご当地', rarity: 3, scale: '約20万台規模', trivia: '矢切の渡しやフルーツが有名な北総エリア。' },
       { region: '関東', pref: '千葉県', name: '市川', kana: 'いちかわ', type: 'ご当地', rarity: 3, scale: '約20万台規模', trivia: '梨の名産地。江戸川をはさんで東京の隣。' },
+      { id: 134, region: '関東', pref: '千葉県', name: '船橋', kana: 'ふなばし', type: 'ご当地', rarity: 3, scale: '2020年登場', trivia: '梨の産地で、ふなばしアンデルセン公園も人気！' },
       { region: '関東', pref: '千葉県', name: '市原', kana: 'いちはら', type: 'ご当地', rarity: 3, scale: '約12万台規模', trivia: '房総の真ん中にある工業＆自然エリア。' },
       { region: '関東', pref: '東京都', name: '品川', kana: 'しながわ', type: '通常', rarity: 1, scale: '約150万台規模', trivia: '都心・湾岸エリアの超定番ナンバー。' },
       { region: '関東', pref: '東京都', name: '練馬', kana: 'ねりま', type: '通常', rarity: 1, scale: '約100万台規模', trivia: 'アニメ発祥の地とも言われる東京西部の定番。' },
       { region: '関東', pref: '東京都', name: '足立', kana: 'あだち', type: '通常', rarity: 1, scale: '約110万台規模', trivia: '東京東部の広範囲で見かける定番ナンバー。' },
       { region: '関東', pref: '東京都', name: '八王子', kana: 'はちおうじ', type: '通常', rarity: 1, scale: '約70万台規模', trivia: '高尾山や多摩エリアの代表ナンバー。' },
-      { region: '関東', pref: '東京都', name: '多摩', kana: 'たま', type: 'ご当地', rarity: 2, scale: '約45万台規模', trivia: '府中・調布・町田など多摩地域で人気。' },
+      { region: '関東', pref: '東京都', name: '多摩', kana: 'たま', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '府中・調布・町田など多摩地域で人気。' },
       { region: '関東', pref: '東京都', name: '杉並', kana: 'すぎなみ', type: 'ご当地', rarity: 3, scale: '約20万台規模', trivia: '高円寺や荻窪など文化の街・杉並区。' },
       { region: '関東', pref: '東京都', name: '世田谷', kana: 'せたがや', type: 'ご当地', rarity: 2, scale: '約35万台規模', trivia: 'おしゃれな街並みで知られる東京23区最大級。' },
       { region: '関東', pref: '東京都', name: '板橋', kana: 'いたばし', type: 'ご当地', rarity: 3, scale: '約20万台規模', trivia: '東京23区北西部の住宅＆ものづくりエリア。' },
@@ -336,11 +459,11 @@
       { region: '関東', pref: '神奈川県', name: '横浜', kana: 'よこはま', type: '通常', rarity: 1, scale: '約180万台規模', trivia: '全国トップクラスの登録台数！港町ヨコハマ。' },
       { region: '関東', pref: '神奈川県', name: '川崎', kana: 'かわさき', type: '通常', rarity: 1, scale: '約65万台規模', trivia: '東京と横浜の間にある工業＆音楽の街。' },
       { region: '関東', pref: '神奈川県', name: '相模', kana: 'さがみ', type: '通常', rarity: 1, scale: '約75万台規模', trivia: '相模原・厚木・小田原など神奈川西部の定番。' },
-      { region: '関東', pref: '神奈川県', name: '湘南', kana: 'しょうなん', type: 'ご当地', rarity: 2, scale: '約40万台規模', trivia: '海とサーフィンと江の島！あこがれのナンバー。' },
+      { region: '関東', pref: '神奈川県', name: '湘南', kana: 'しょうなん', type: '通常', rarity: 2, scale: '約40万台規模', trivia: '海とサーフィンと江の島！あこがれのナンバー。' },
 
-      // 中部 (24)
+      // 中部
       { region: '中部', pref: '新潟県', name: '新潟', kana: 'にいがた', type: '通常', rarity: 2, scale: '約45万台規模', trivia: 'コシヒカリと佐渡ヶ島！日本海側の大きな街。' },
-      { region: '中部', pref: '新潟県', name: '長岡', kana: 'ながおか', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '日本三大花火のひとつ・長岡花火で有名。' },
+      { region: '中部', pref: '新潟県', name: '長岡', kana: 'ながおか', type: '通常', rarity: 3, scale: '約18万台規模', trivia: '日本三大花火のひとつ・長岡花火で有名。' },
       { region: '中部', pref: '新潟県', name: '上越', kana: 'じょうえつ', type: 'ご当地', rarity: 3, scale: '約12万台規模', trivia: '高田城址公園の桜やスキーが人気。' },
       { region: '中部', pref: '富山県', name: '富山', kana: 'とやま', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '立山黒部アルペンルートやホタルイカが有名。' },
       { region: '中部', pref: '石川県', name: '石川', kana: 'いしかわ', type: '通常', rarity: 2, scale: '約30万台規模', trivia: '能登や加賀エリア。金沢ナンバーと分かれました。' },
@@ -353,7 +476,7 @@
       { region: '中部', pref: '長野県', name: '安曇野', kana: 'あづみの', type: 'ご当地', rarity: 4, scale: '2025年5月新設', trivia: '2025年5月導入！わさび田と北アルプスの街。' },
       { region: '中部', pref: '長野県', name: '南信州', kana: 'みなみしんしゅう', type: 'ご当地', rarity: 4, scale: '2025年5月新設', trivia: '2025年5月導入！飯田・下伊那エリアのご当地。' },
       { region: '中部', pref: '岐阜県', name: '岐阜', kana: 'ぎふ', type: '通常', rarity: 2, scale: '約55万台規模', trivia: '長良川の鵜飼や白川郷など多彩な県。' },
-      { region: '中部', pref: '岐阜県', name: '飛騨', kana: 'ひだ', type: 'ご当地', rarity: 3, scale: '約10万台規模', trivia: '古い町並みや飛騨牛が人気の山間エリア。' },
+      { region: '中部', pref: '岐阜県', name: '飛騨', kana: 'ひだ', type: '通常', rarity: 3, scale: '約10万台規模', trivia: '古い町並みや飛騨牛が人気の山間エリア。' },
       { region: '中部', pref: '静岡県', name: '静岡', kana: 'しずおか', type: '通常', rarity: 2, scale: '約45万台規模', trivia: 'お茶とサッカーの街！県中部の定番。' },
       { region: '中部', pref: '静岡県', name: '浜松', kana: 'はままつ', type: '通常', rarity: 2, scale: '約40万台規模', trivia: 'うなぎ・楽器・バイクの街！浜名湖もすぐそば。' },
       { region: '中部', pref: '静岡県', name: '沼津', kana: 'ぬまづ', type: '通常', rarity: 2, scale: '約40万台規模', trivia: '駿河湾の海の幸や富士山のふもと。' },
@@ -361,6 +484,7 @@
       { region: '中部', pref: '静岡県', name: '伊豆', kana: 'いず', type: 'ご当地', rarity: 3, scale: '約14万台規模', trivia: '温泉と海と河津桜で人気の伊豆半島。' },
       { region: '中部', pref: '愛知県', name: '名古屋', kana: 'なごや', type: '通常', rarity: 1, scale: '約140万台規模', trivia: 'みそカツ・手羽先・えびふりゃー！東海の超大物。' },
       { region: '中部', pref: '愛知県', name: '三河', kana: 'みかわ', type: '通常', rarity: 1, scale: '約75万台規模', trivia: '岡崎・豊田・豊橋など愛知東部の定番。' },
+      { id: 135, region: '中部', pref: '愛知県', name: '豊橋', kana: 'とよはし', type: '通常', rarity: 2, scale: '愛知県東部', trivia: '路面電車が走る街。手筒花火とちくわが有名！' },
       { region: '中部', pref: '愛知県', name: '尾張小牧', kana: 'おわりこまき', type: '通常', rarity: 1, scale: '約65万台規模', trivia: '愛知北部の広範囲で見かけるナンバー。' },
       { region: '中部', pref: '愛知県', name: '一宮', kana: 'いちのみや', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '繊維の街として発展した愛知北西部の都市。' },
       { region: '中部', pref: '愛知県', name: '岡崎', kana: 'おかざき', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '徳川家康ゆかりの城下町・八丁味噌の街。' },
@@ -368,13 +492,15 @@
       { region: '中部', pref: '愛知県', name: '春日井', kana: 'かすがい', type: 'ご当地', rarity: 3, scale: '約15万台規模', trivia: 'サボテンが特産の名古屋おとなりエリア。' },
       { region: '中部', pref: '三重県', name: '三重', kana: 'みえ', type: '通常', rarity: 2, scale: '約55万台規模', trivia: '伊勢神宮や松阪牛！鈴鹿と分かれてます。' },
       { region: '中部', pref: '三重県', name: '鈴鹿', kana: 'すずか', type: 'ご当地', rarity: 3, scale: '約16万台規模', trivia: 'F1サーキットで世界的に有名なモータースポーツの街。' },
+      { id: 136, region: '中部', pref: '三重県', name: '四日市', kana: 'よっかいち', type: 'ご当地', rarity: 3, scale: '2020年登場', trivia: '工場夜景とトンテキの街！' },
+      { id: 137, region: '中部', pref: '三重県', name: '伊勢志摩', kana: 'いせしま', type: 'ご当地', rarity: 4, scale: '2020年登場', trivia: '伊勢神宮と真珠、伊勢えびで有名！' },
 
-      // 近畿 (16)
+      // 近畿
       { region: '近畿', pref: '滋賀県', name: '滋賀', kana: 'しが', type: '通常', rarity: 2, scale: '約55万台規模', trivia: '日本一の琵琶湖がある県！' },
       { region: '近畿', pref: '京都府', name: '京都', kana: 'きょうと', type: '通常', rarity: 1, scale: '約80万台規模', trivia: 'お寺や神社がいっぱい。観光地でもよく見るね。' },
       { region: '近畿', pref: '大阪府', name: '大阪', kana: 'おおさか', type: '通常', rarity: 1, scale: '約130万台規模', trivia: 'たこ焼きとお笑いの街！西日本の超定番。' },
       { region: '近畿', pref: '大阪府', name: 'なにわ', kana: 'なにわ', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '大阪市中心部で使われる個性派ナンバー。' },
-      { region: '近畿', pref: '大阪府', name: '堺', kana: 'さかい', type: '通常', rarity: 2, scale: '約40万台規模', trivia: '世界遺産・仁徳天皇陵古墳がある街。' },
+      { region: '近畿', pref: '大阪府', name: '堺', kana: 'さかい', type: 'ご当地', rarity: 2, scale: '約40万台規模', trivia: '世界遺産・仁徳天皇陵古墳がある街。' },
       { region: '近畿', pref: '大阪府', name: '和泉', kana: 'いずみ', type: '通常', rarity: 2, scale: '約55万台規模', trivia: '岸和田だんじり祭や関西空港に近いエリア。' },
       { region: '近畿', pref: '兵庫県', name: '神戸', kana: 'こうべ', type: '通常', rarity: 1, scale: '約110万台規模', trivia: '港町・異人館・神戸牛！兵庫の代表格。' },
       { region: '近畿', pref: '兵庫県', name: '姫路', kana: 'ひめじ', type: '通常', rarity: 2, scale: '約55万台規模', trivia: '白鷺城（姫路城）が美しい播磨エリア。' },
@@ -382,9 +508,10 @@
       { region: '近畿', pref: '奈良県', name: '飛鳥', kana: 'あすか', type: 'ご当地', rarity: 4, scale: '数万台規模', trivia: '日本の歴史がはじまった飛鳥エリア。激レア枠！' },
       { region: '近畿', pref: '和歌山県', name: '和歌山', kana: 'わかやま', type: '通常', rarity: 2, scale: '約40万台規模', trivia: 'パンダや梅干し、熊野古道で有名。' },
 
-      // 中国 (7)
+      // 中国
       { region: '中国', pref: '鳥取県', name: '鳥取', kana: 'とっとり', type: '通常', rarity: 3, scale: '約22万台規模', trivia: '鳥取砂丘やコナン空港で有名！' },
       { region: '中国', pref: '島根県', name: '島根', kana: 'しまね', type: '通常', rarity: 3, scale: '約25万台規模', trivia: '出雲大社や神話のふるさと。' },
+      { id: 138, region: '中国', pref: '島根県', name: '出雲', kana: 'いずも', type: 'ご当地', rarity: 4, scale: '2020年登場', trivia: '縁結びの出雲大社と出雲そばの街！' },
       { region: '中国', pref: '岡山県', name: '岡山', kana: 'おかやま', type: '通常', rarity: 2, scale: '約65万台規模', trivia: '桃太郎伝説とマスカット！晴れの国。' },
       { region: '中国', pref: '岡山県', name: '倉敷', kana: 'くらしき', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '白壁の美観地区が人気の歴史ある街。' },
       { region: '中国', pref: '広島県', name: '広島', kana: 'ひろしま', type: '通常', rarity: 1, scale: '約75万台規模', trivia: '宮島やもみじまんじゅう、お好み焼き！' },
@@ -392,21 +519,21 @@
       { region: '中国', pref: '山口県', name: '山口', kana: 'やまぐち', type: '通常', rarity: 2, scale: '約50万台規模', trivia: 'ふぐや秋吉台、錦帯橋がある本州西端。' },
       { region: '中国', pref: '山口県', name: '下関', kana: 'しものせき', type: 'ご当地', rarity: 3, scale: '約12万台規模', trivia: '関門海峡のすぐそば。フグの水揚げで有名。' },
 
-      // 四国 (4)
+      // 四国
       { region: '四国', pref: '徳島県', name: '徳島', kana: 'とくしま', type: '通常', rarity: 3, scale: '約30万台規模', trivia: '阿波おどりや鳴門のうずしお！' },
       { region: '四国', pref: '香川県', name: '香川', kana: 'かがわ', type: '通常', rarity: 2, scale: '約40万台規模', trivia: 'うどん県！瀬戸大橋で本州とつながってるよ。' },
       { region: '四国', pref: '香川県', name: '高松', kana: 'たかまつ', type: 'ご当地', rarity: 3, scale: '約18万台規模', trivia: '栗林公園がある香川県の県庁所在地。' },
       { region: '四国', pref: '愛媛県', name: '愛媛', kana: 'えひめ', type: '通常', rarity: 2, scale: '約50万台規模', trivia: 'みかんと道後温泉！しまなみ海道も人気。' },
       { region: '四国', pref: '高知県', name: '高知', kana: 'こうち', type: '通常', rarity: 3, scale: '約30万台規模', trivia: 'カツオのたたきや坂本龍馬で有名。' },
 
-      // 九州・沖縄 (13)
+      // 九州・沖縄
       { region: '九州・沖縄', pref: '福岡県', name: '福岡', kana: 'ふくおか', type: '通常', rarity: 1, scale: '約95万台規模', trivia: 'とんこつラーメンや博多の街。九州の玄関口。' },
       { region: '九州・沖縄', pref: '福岡県', name: '北九州', kana: 'きたきゅうしゅう', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '門司港レトロや皿倉山の夜景が有名。' },
       { region: '九州・沖縄', pref: '福岡県', name: '久留米', kana: 'くるめ', type: '通常', rarity: 2, scale: '約45万台規模', trivia: '焼き鳥や筑後川が有名な福岡南部のエリア。' },
       { region: '九州・沖縄', pref: '福岡県', name: '筑豊', kana: 'ちくほう', type: '通常', rarity: 3, scale: '約20万台規模', trivia: '福岡県中央部のエリア。見つけたらうれしい！' },
       { region: '九州・沖縄', pref: '佐賀県', name: '佐賀', kana: 'さが', type: '通常', rarity: 3, scale: '約35万台規模', trivia: 'バルーンフェスタや有田焼で有名。' },
       { region: '九州・沖縄', pref: '長崎県', name: '長崎', kana: 'ながさき', type: '通常', rarity: 2, scale: '約40万台規模', trivia: 'ちゃんぽんやカステラ、グラバー園！' },
-      { region: '九州・沖縄', pref: '長崎県', name: '佐世保', kana: 'させぼ', type: 'ご当地', rarity: 3, scale: '約14万台規模', trivia: '佐世保バーガーやハウステンボスがある港町。' },
+      { region: '九州・沖縄', pref: '長崎県', name: '佐世保', kana: 'させぼ', type: '通常', rarity: 3, scale: '約14万台規模', trivia: '佐世保バーガーやハウステンボスがある港町。' },
       { region: '九州・沖縄', pref: '熊本県', name: '熊本', kana: 'くまもと', type: '通常', rarity: 2, scale: '約65万台規模', trivia: 'くまモンと熊本城！阿蘇の大自然も人気。' },
       { region: '九州・沖縄', pref: '大分県', name: '大分', kana: 'おおいた', type: '通常', rarity: 2, scale: '約45万台規模', trivia: 'おんせん県！別府や由布院が有名。' },
       { region: '九州・沖縄', pref: '宮崎県', name: '宮崎', kana: 'みやざき', type: '通常', rarity: 2, scale: '約45万台規模', trivia: 'マンゴーやチキン南蛮、南国のsunshine！' },
@@ -416,23 +543,29 @@
     ];
 
     // 番号付与（001〜）
+    // id は保存済みの記録と結びつくので変更しないこと。
+    // ナンバーを追加するときは、使われていない id を必ず明示する（省略した行は並び順で 1〜129）。
+    let autoId = 0;
     const PLATES = PLATES_DATA.map((item, idx) => ({
-      id: idx + 1,
-      code: String(idx + 1).padStart(3, '0'),
-      ...item
+      ...item,
+      id: item.id ?? ++autoId,
+      code: String(idx + 1).padStart(3, '0')
     }));
 
     const STORAGE_KEY = 'number_plate_quest_v1';
 
     // 状態管理
     let state = {
-      records: {}, // { [id]: { checked: boolean, memo: string } }
-      celebratedRegions: [] // 一度100%達成演出を出した地方
+      records: {}, // { [id]: { checked, memo, foundAt?, car?, autoMemo?, place?, more?: [{ at, car, place? }] }（more は2台目以降） }
+      celebratedRegions: [], // 一度100%達成演出を出した地方
+      quiz: { plays: 0, best: 0, correct: 0 },
+      settings: { geo: true, sound: true }
     };
 
     let filters = {
       search: '',
       region: 'ALL',
+      pref: 'ALL',
       type: 'ALL',
       rarity: 'ALL',
       unfoundOnly: false
@@ -479,6 +612,11 @@
           if (parsed && typeof parsed === 'object') {
             state.records = parsed.records || {};
             state.celebratedRegions = Array.isArray(parsed.celebratedRegions) ? parsed.celebratedRegions : [];
+            state.quiz = { ...state.quiz, ...(parsed.quiz || {}) };
+            state.settings = { ...state.settings, ...(parsed.settings || {}) };
+            // ナンバーが追加されて未制覇に戻った地方は、もう一度お祝いできるようにする
+            state.celebratedRegions = state.celebratedRegions.filter(r =>
+              PLATES.filter(p => p.region === r).every(p => state.records[p.id]?.checked));
           }
         }
       } catch (err) {
@@ -565,6 +703,11 @@
 
     // 全体KPIと応援メッセージ更新
     function updateDashboard() {
+      renderLevel();
+      renderMap();
+      syncTown();
+      renderCounts();
+      renderQuizStats();
       const totalPlates = PLATES.length;
       const foundPlates = PLATES.filter(p => state.records[p.id]?.checked).length;
       const rate = totalPlates ? ((foundPlates / totalPlates) * 100).toFixed(1) : '0.0';
@@ -625,6 +768,8 @@
         btn.addEventListener('click', () => {
           filters.region = filters.region === region ? 'ALL' : region;
           el.regionSelect.value = filters.region;
+          filters.pref = 'ALL';
+          renderMap();
           renderRegionBadges();
           renderPlates();
         });
@@ -653,6 +798,7 @@
       return PLATES.filter(plate => {
         const rec = state.records[plate.id] || { checked: false, memo: '' };
         if (filters.region !== 'ALL' && plate.region !== filters.region) return false;
+        if (filters.pref !== 'ALL' && plate.pref !== filters.pref) return false;
         if (filters.type !== 'ALL' && plate.type !== filters.type) return false;
         if (filters.rarity !== 'ALL' && plate.rarity !== Number(filters.rarity)) return false;
         if (filters.unfoundOnly && rec.checked) return false;
@@ -676,7 +822,7 @@
     // カード一覧描画
     function renderPlates() {
       const filtered = getFilteredPlates();
-      el.resultCount.textContent = `${filtered.length}件表示中`;
+      el.resultCount.textContent = `${filters.pref !== 'ALL' ? filters.pref + '：' : ''}${filtered.length}件表示中`;
       el.plateList.innerHTML = '';
 
       if (filtered.length === 0) {
@@ -687,7 +833,12 @@
 
       const fragment = document.createDocumentFragment();
 
-      filtered.forEach(plate => {
+      filtered.forEach(plate => fragment.appendChild(createCard(plate)));
+      el.plateList.appendChild(fragment);
+    }
+
+    // カード1枚を作る
+    function createCard(plate) {
         const rec = state.records[plate.id] || { checked: false, memo: '' };
         const rarityMeta = getRarityMeta(plate.rarity);
         const isGotochi = plate.type === 'ご当地';
@@ -747,6 +898,8 @@
 
           <!-- 見つけた場所・日付メモ -->
           <div>
+            ${countHtml(plate, rec)}
+            ${placeHtml(plate, rec)}
             <input
               type="text"
               data-memo-id="${plate.id}"
@@ -757,10 +910,19 @@
           </div>
         `;
 
-        fragment.appendChild(card);
-      });
+        card.dataset.cardId = plate.id;
+        return card;
+    }
 
-      el.plateList.appendChild(fragment);
+    // 1枚だけ描き直す（メモ入力中なら、入力が終わってから）
+    function refreshCard(id) {
+      const old = el.plateList.querySelector(`[data-card-id="${id}"]`);
+      if (!old) return;
+      if (old.contains(document.activeElement) && document.activeElement.matches('.memo-input')) {
+        document.activeElement.addEventListener('blur', () => setTimeout(() => refreshCard(id), 0), { once: true });
+        return;
+      }
+      old.replaceWith(createCard(PLATES.find(p => p.id === id)));
     }
 
     function escapeAttr(str) {
@@ -780,18 +942,18 @@
       if (!plate) return;
 
       const current = state.records[id] || { checked: false, memo: '' };
-      const nextChecked = !current.checked;
-      state.records[id] = { ...current, checked: nextChecked };
+      if (current.checked) return showMore(plate);
+      const pointsBefore = getPoints();
+      state.records[id] = { ...current, checked: true, ...(!foundTime(current) && { foundAt: Date.now() }) };
       saveState();
 
       updateDashboard();
       renderRegionBadges();
       renderPlates();
 
-      if (nextChecked) {
-        showToast(`${plate.name} ナンバーGET！`);
-        checkRegionCelebration(plate.region);
-      }
+      showFind(plate, pointsBefore);
+      // チェックを外して付け直したときに、元の発見場所を上書きしない
+      if (state.settings.geo && !current.place) locatePlate(id);
     });
 
     // イベント委譲：メモ入力
@@ -811,6 +973,8 @@
     });
     el.regionSelect.addEventListener('change', e => {
       filters.region = e.target.value;
+      filters.pref = 'ALL';
+      renderMap();
       renderRegionBadges();
       renderPlates();
     });
@@ -827,12 +991,13 @@
       renderPlates();
     });
     el.clearFiltersBtn.addEventListener('click', () => {
-      filters = { search: '', region: 'ALL', type: 'ALL', rarity: 'ALL', unfoundOnly: false };
+      filters = { search: '', region: 'ALL', pref: 'ALL', type: 'ALL', rarity: 'ALL', unfoundOnly: false };
       el.searchInput.value = '';
       el.regionSelect.value = 'ALL';
       el.typeSelect.value = 'ALL';
       el.raritySelect.value = 'ALL';
       el.unfoundToggle.checked = false;
+      renderMap();
       renderRegionBadges();
       renderPlates();
       showToast('フィルターをクリアしました');
@@ -855,6 +1020,7 @@
       const payload = {
         exportedAt: new Date().toISOString(),
         totalPlates: PLATES.length,
+        quiz: state.quiz,
         items: PLATES.map(p => ({
           code: p.code,
           region: p.region,
@@ -864,7 +1030,11 @@
           type: p.type,
           rarity: p.rarity,
           checked: Boolean(state.records[p.id]?.checked),
-          memo: state.records[p.id]?.memo || ''
+          memo: state.records[p.id]?.memo || '',
+          foundAt: foundTime(state.records[p.id]),
+          car: state.records[p.id]?.car || null,
+          more: (state.records[p.id]?.more || []).map(m => ({ at: m.at, car: m.car, place: exportPlace(m.place) })),
+          place: exportPlace(state.records[p.id]?.place)
         }))
       };
       downloadFile('number_plate_quest.json', JSON.stringify(payload, null, 2), 'application/json');
@@ -872,7 +1042,7 @@
     });
 
     el.exportCsvBtn.addEventListener('click', () => {
-      const headers = ['番号', '地方', '都道府県', 'ナンバー', '読み方', '区分', 'レア度', 'チェック', '見つけた場所・日付メモ'];
+      const headers = ['番号', '地方', '都道府県', 'ナンバー', '読み方', '区分', 'レア度', 'チェック', '見つけた場所・日付メモ', '発見日時', '発見した都道府県', '発見した市町村', '発見したスポット', '台数', '車種と色の内訳'];
       const rows = PLATES.map(p => {
         const rec = state.records[p.id] || { checked: false, memo: '' };
         const vals = [
@@ -884,7 +1054,13 @@
           p.type,
           getRarityMeta(p.rarity).label,
           rec.checked ? '済' : '未',
-          rec.memo || ''
+          rec.memo || '',
+          foundTime(rec) ? new Date(foundTime(rec)).toLocaleString('ja-JP') : '',
+          rec.place?.pref || '',
+          rec.place?.city || '',
+          rec.place?.spot || '',
+          rec.checked ? 1 + (rec.more?.length || 0) : 0,
+          rec.checked ? carBreakdown(p.id).join('、') : ''
         ];
         return vals.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',');
       });
@@ -903,7 +1079,7 @@
       el.resetModal.classList.remove('flex');
     });
     el.confirmResetBtn.addEventListener('click', () => {
-      state = { records: {}, celebratedRegions: [] };
+      state = { records: {}, celebratedRegions: [], quiz: { plays: 0, best: 0, correct: 0 }, settings: state.settings };
       saveState();
       el.resetModal.classList.add('hidden');
       el.resetModal.classList.remove('flex');
@@ -963,6 +1139,1077 @@
       requestAnimationFrame(tick);
     }
 
+    // 地図データ: @svg-maps/japan (CC BY 4.0) https://github.com/VictorCazanave/svg-maps
+    const MAP_VIEWBOX = '0 0 438 516';
+    const PREF_PATHS = {"北海道":"m 330.00993,71.568887 2.71,-2.13 0.04,-0.59 -1.96,-3.17 -1.38,-0.99 -0.7,-1.16 0.68,-2.54 -0.27,-0.48 1.64,0.11 0.6,-0.42 0.21,-0.54 0.53,-0.21 2.75,2.66 1.93,0.87 1.13,1.28 2.48,-0.47 0.17,-0.42 1.02,-0.32 0.72,0.02 -0.14,1.17 3.04,1.39 2.2,-1.22 1.97,-2.15 0.99,-1.6 0.1,-2.35 -1.38,-2.76 0.54,-1.94 -0.66,-1.44 -0.45,-2.27 1.02,-2.1 1.47,-0.89 0.76,-0.05 2.03,-1.32 0.93,-1.89 0.41,-1.95 -0.35,-7.86 0.5,-0.32 1.64,-3.44 0.21,-2.86 0.38,-0.79 0.13,-1.6 -0.3,-3.27 -0.77,-3.84 -3.04,-7.32 -0.31,-1.1600002 0.07,-0.99 0.86,-1.27 0.79,-1.95 -0.41,-1.4 0.15,-1.28 0.75,0.77 0.13,0.52 0.39,0.16 1.76,-0.28 1.35,-0.94 0.55,-1.99 0.87,-0.31 0.47,0.33 0.56,1.29 0.59,0.34 0.63,1.47 2.32,1.7 2.21,3.12 4.95,5.5600002 3.91,7.23 2.58,2.55 2.44,3.1 5.58,4.4 1.57,0.89 0.33,0.95 1.26,0.96 3.7,1.94 3.24,1.28 5.88,1.69 2.79,0.53 0.44,-0.31 0.29,0.77 -0.06,1.28 0.87,1.55 0.58,0.48 3.21,1.01 3.41,0.21 2.57,-0.32 2.28,-1.99 1.54,-1.92 2.18,-2.04 1.83,-1.26 0.66,-1.45 1.1,-1.16 0.78,-1.38 0.46,0.03 0.45,2.23 -1.21,2.49 -0.91,0.92 -0.6,2.4 -1.73,2.13 -0.94,2.12 0.1,0.83 -0.77,2.05 0.22,1.06 1.35,2.58 1.49,1.97 1.52,5.23 1.49,1.96 -1.16,-0.53 -0.19,-0.53 -1.14,-0.22 -0.24,0.37 0.21,1.26 0.86,-0.67 0.47,0.4 -0.29,0.55 0.37,0.39 0.4,-0.28 2.55,0.62 2.09,-1.7 0.32,-0.6 1.11,-0.71 0.24,-0.5 3.28,0.2 -0.19,0.5 -1.17,0.91 -1.73,0.31 -1.87,1.03 -0.8,2.93 -0.77,-0.36 -1.24,-0.05 -2.71,0.51 -1.51,0.9 -1.26,-0.21 -0.62,0.6 -0.14,1.15 -1.6,2.15 -1.02,0.49 -1.9,-0.1 -0.9,-0.79 0.03,-0.53 0.33,-0.31 -0.55,-0.37 -0.73,0.1 -1.19,1.73 -0.02,0.41 1.15,1.13 -2.01,-0.12 -1.15,-0.35 -3.58,-0.02 -0.69,-0.15 -1.58,-1.27 -3.06,0.54 -2.43,1.18 -3.4,2.53 -5.27,5.27 -4.08,5.8 -1.53,3.31 -0.28,1.67 0.55,1.44 -0.82,3.88 -0.91,1.53 0,1.61 -3.7,-3.72 -4.85,-2.02 -8.09,-4.45 -2.38,-1.67 -1.84,-2.05 -3.21,-0.94 -2.21,-2.05 -1.82,-1.2 -1.83,-0.53 -2.38,-0.04 -3.17,1.04 -2.08,1.29 -2.68,2.28 -1.59,0.89 -2.12,2.45 -0.34,0.75 -1.07,-0.4 -0.33,-0.55 0.38,-0.29 0.59,0.64 0.12,-0.81 -1.35,-0.41 -0.87,-2.37 -0.79,-0.4 -1.07,-1.12 -0.12,-0.58 -1.27,-1.23 -1.24,-0.09 -1.25,0.53 -0.97,-0.59 -1.21,0.03 -1.68,1.81 -1.44,2.75 -0.71,2.55 0.28,1.94 2.32,1.2 2.74,2.35 0.75,0.14 1.37,-0.53 2.04,0.31 1.23,2.21 1.63,1.22 1.08,1.88 3.15,1.36 0.55,0.890003 0.79,0.59 -0.61,0.61 -0.95,0.01 -1.1,1.3 -1.66,0.66 -0.86,-0.79 -2.78,-0.91 -0.93,0.16 -0.28,0.62 -0.41,0.1 -0.18,-0.61 0.68,-0.45 -0.2,-0.67 -0.59,-0.37 -0.86,0.08 -0.41,0.33 -0.43,1.68 -1.44,1.06 -1.29,0.1 -0.35,0.33 -0.31,3.94 -0.4,0.48 -0.94,0.03 -1.96,0.87 -0.9,1.89 -0.39,0.32 -1.02,-0.8 -1.14,0.22 -0.9,-0.71 -1.08,-2.72 -0.09,-0.86 0.41,-1.77 1.35,-3.03 0,-1.05 0.77,0.08 0.29,-0.59 0.31,-2.700003 -0.4,-1.98 -1.9,-2.94 -0.67,-0.36 -1.3,-0.12 -0.51,-1.33 -0.85,-0.88 -1.14,-0.41 -0.39,-0.73 -0.19,-1.39 0.31,-1.12 0.94,-1.03 0.33,-0.95 0.03,-2.65 -0.49,-2.23 0.92,-1.45 1.12,-0.62 2.28,-0.06 0.61,-0.91 1.39,-0.73 0.85,-1.92 0.82,0.57 0.56,0.97 0.89,-0.23 0.09,-1.39 0.82,-0.84 0.85,-1.71 z m 14.72,-61.43 -0.09,-1.2300002 1.28,-1.25 2.07,1.21 0.51,1.8100002 -1.81,1.49 -1.37,-1.07 -0.59,-0.96 z m -31.88,81.17 -0.29,2.22 -0.39,0.63 -0.65,0.23 -0.02,0.36 -0.61,-0.54 0.06,-1.71 -0.42,-1.11 0.74,-1.09 1.91,-0.38 0.46,-0.52 0.03,0.64 -0.82,1.27 z m 30.35,-86.7800002 -0.26,2.59 -0.39,0.13 -0.88,-2.97 0.22,-1.31 -0.61,-0.34 0.09,-0.73 0.65,0.85 0.66,-0.15 -0.02,-0.59 0.34,0.27 0.35,0.78 -0.15,1.47 z","青森県":"m 344.61993,125.64889 0.92,-0.83 0.58,-1.05 0.57,-1.85 0.23,-2.45 0.59,-1.14 -0.72,-2.06 -0.86,-1.04 -0.79,-0.08 -0.85,1.61 -1.13,0.81 -1.52,-0.42 -0.67,0.65 -1.81,0.34 -0.85,0.87 -0.93,-0.47 0.69,-4.59 0.42,-0.66 0.31,-1.84 1.43,-2.03 -0.22,-0.82 0.3,-0.55 1.72,1.57 1.32,0.11 0.89,0.5 1.57,1.97 1.46,0.85 0.89,0.11 1,-0.37 2.04,-1.67 -1.49,6.85 -0.1,5.09 0.55,5.55 1.37,4.86 1.18,1.09 0.67,-0.39 0.23,0.55 1.91,1.89 0,0 -0.47,0.54 -1.39,0.62 -0.11,0.83 -0.89,0.69 -1.24,-0.77 -0.68,0.09 -1.72,1.1 -0.68,-1.08 -1.96,1.49 -1.52,0.38 -0.74,0.5 -0.04,0.72 -0.46,0.02 -1,0.78 -0.94,-0.01 -0.46,-0.68 0,0 -0.14,-1.31 0.5,-1.22 0.41,-0.27 -0.28,-1.84 -2.13,0.23 0.16,-2.35 -1.23,0.49 -0.24,1.08 -0.71,-0.1 -0.72,0.62 -0.76,0.05 -0.79,0.63 -1.25,-0.84 -1,0.84 -1.15,-1.19 -0.8,0 -0.27,-0.84 -1.31,0.11 -0.5,1 -0.86,-0.18 -1.35,0.38 -0.81,-0.28 -1.48,0.13 -0.21,-0.49 -0.54,-0.32 -0.77,0.35 -0.26,0.87 -1.13,-0.35 -0.51,0.11 0,0 0.26,-1.78 -0.19,-1.44 -0.45,-0.86 -0.96,0.05 -0.15,-0.82 1.78,-1.42 1.02,-1.8 0.65,-0.44 0.61,-0.25 1.23,0.69 1.43,-1.07 0.81,-0.1 0.42,-0.61 1.02,-3.61 0.07,-3.8 -0.69,-0.75 -0.7,-0.08 0.17,-0.39 0.88,0.23 0.38,-0.43 0.4,-2.95 1.09,0.69 0.67,0.99 0.64,0.36 0.67,-0.19 1,-1.01 1.09,0.38 0.65,0.72 -0.11,2.27 0.39,2.52 0.73,3.28 0.93,1.19 1.33,-0.11 1.19,-1.28 0.22,-0.56 -0.22,-1.24 0.33,-1.45 1.49,0.54 0.68,0.96 -0.18,0.55 0.73,-0.01 0.92,0.45 0.53,0.88 0.77,0.21 z","岩手県":"m 359.85993,166.19889 0.42,0.16 0.05,0.45 -0.83,-0.04 0.53,0.53 0.5,-0.01 0.33,0.68 -1.03,0.43 -0.73,-0.03 0.01,0.36 0.49,0.27 0.55,-0.12 0.01,0.24 -0.66,0.53 -0.74,-0.03 -0.26,0.27 1.67,1.04 -0.86,0.3 -1.26,-0.53 0.21,0.97 1.02,0.26 -1.22,0.18 0.74,0.57 -0.27,0.28 -1.09,-0.08 -0.47,0.25 -0.42,-0.47 0.04,-0.57 -0.35,-0.17 0.06,0.61 -0.3,0.44 0.69,0.86 -0.43,0.06 0.11,0.91 -0.47,0.34 -0.72,-0.96 0.25,-0.53 -0.2,-0.19 -0.92,0.09 0.16,0.75 0,0 -1.17,-0.49 -1.44,-0.13 -0.24,0.52 0.11,1.78 -0.68,0.7 0.1,0.51 -0.5,1.94 -2.45,-1 -0.9,0.87 -0.17,0.7 -0.52,0.18 -1.77,-1.01 -0.47,-1.09 0.59,-0.55 -0.25,-0.5 -0.72,-0.2 -2.21,0.25 -0.55,-0.81 -1.44,-0.48 -1.22,-0.91 -0.95,0.14 0,0 -0.08,-1.15 0.79,-1.37 -0.14,-0.4 -0.97,-0.38 0.28,-0.97 -0.27,-0.22 0.47,-0.83 0.6,-0.3 -0.85,-0.44 0.33,-1.06 -1.12,-0.77 -0.53,-0.75 0.15,-0.92 -0.6,-1.25 -0.39,-0.09 0.05,-0.65 0.45,-0.12 -0.05,-0.81 0.78,-0.85 0.43,-1.34 -0.21,-0.72 0.42,-0.11 0.61,-0.86 0.27,0.03 0.51,-1.19 -0.13,-1.08 -0.66,-1.17 0.39,-0.14 0.82,-1.47 -1.12,-0.66 -0.07,-1.06 0.82,-0.45 0.49,0.48 0.56,-0.18 -0.62,-2.5 0.05,-2.68 0.52,-0.46 0.15,-1.56 -0.4,-0.49 0.81,-1.11 0.61,-0.22 0.4,-0.57 0,0 0.46,0.68 0.94,0.01 1,-0.78 0.46,-0.02 0.04,-0.72 0.74,-0.5 1.52,-0.38 1.96,-1.49 0.68,1.08 1.72,-1.1 0.68,-0.09 1.24,0.77 0.89,-0.69 0.11,-0.83 1.39,-0.62 0.47,-0.54 0,0 1.37,2.04 1.54,3.46 -0.98,1.08 1.39,0.6 0.46,0.64 -0.12,0.25 -0.49,0.01 -0.36,0.54 0.11,0.98 0.33,0.48 0.51,0.17 0.49,0.89 0.69,0.12 0.4,0.7 -0.32,1.6 0.72,1.21 0.23,2.98 -0.42,1.69 0.44,0.07 -0.85,2.57 0.25,0 1.33,-1.8 0.02,2.02 0.6,0.08 0.29,0.7 -0.15,0.36 -0.62,0.08 -0.86,1.17 -0.7,0.25 0.43,0.88 1.16,-1.13 0.31,-0.05 0.2,0.37 -0.43,1.33 -1.12,0.26 -0.89,0.6 -0.81,1.19 0.34,0.35 0.79,-0.42 0.44,0.54 -1.7,0.29 0.37,0.39 z","宮城県":"m 343.28993,189.88889 -0.41,0.71 0.32,0.25 0.34,-0.15 0.18,0.65 -1.26,0.75 -1.71,3.62 -0.4,3.7 0.32,1.95 0,0 -0.69,-0.18 -0.72,0.27 0.03,2.17 -0.13,0.22 -1.58,-0.06 0.47,0.39 -0.15,0.16 -1.21,-0.27 -0.63,-0.5 -0.28,-0.75 0.18,-1.14 -0.56,-0.46 -0.82,-0.28 -2.65,0.27 -0.37,-1.09 -1.14,-0.69 -1.13,0.57 -1.39,-0.66 0,0 -0.06,-1.98 1.72,-0.01 0.99,-0.55 0.19,-1.02 1.11,-1.58 -0.23,-1.23 0.16,-1.02 1.05,-1.32 -0.16,-0.6 1.09,-1.14 0.61,-1.6 -0.2,-0.7 -0.6,-0.39 -0.27,-0.91 0.38,-0.65 -0.03,-0.54 -0.61,-1.37 0.1,-0.23 0.66,0.35 0.4,-0.1 0.43,-1.15 -0.22,-0.97 0.68,-1.1 -0.83,-0.45 -0.19,-1.06 -1.06,-1.02 0.23,-0.35 0,0 0.27,0.18 1.76,-0.36 1.64,-1.57 0.71,-0.17 0,0 0.95,-0.14 1.22,0.91 1.44,0.48 0.55,0.81 2.21,-0.25 0.72,0.2 0.25,0.5 -0.59,0.55 0.47,1.09 1.77,1.01 0.52,-0.18 0.17,-0.7 0.9,-0.87 2.45,1 0.5,-1.94 -0.1,-0.51 0.68,-0.7 -0.11,-1.78 0.24,-0.52 1.44,0.13 1.17,0.49 0,0 0.85,2.85 -0.38,-0.12 -0.51,-0.82 -0.69,0.2 -0.09,1.67 -1.36,0.84 -0.15,0.56 1.02,0.68 -0.05,1.21 -0.71,-0.64 -1.01,0.94 -0.6,0.18 -0.03,0.72 1.72,0.21 -0.12,0.68 -0.72,0.64 -0.47,0.05 0.03,0.49 0.45,0.2 0.16,0.54 0.48,-0.17 0.61,0.36 -0.29,0.95 -0.47,-0.65 -0.36,0.11 0,1.65 -0.93,-0.02 0.36,0.32 0.12,0.94 1.33,-0.16 0.03,0.29 -0.66,0.12 0.69,1.8 -0.34,0.98 -1.46,-1.06 0.26,-0.52 -0.93,-0.27 0.26,-0.45 0.57,-0.22 -0.54,-0.64 -1.13,0.38 -0.17,-0.66 -0.27,-0.11 -0.97,-0.06 -1.56,0.45 -1.25,0.84 0.12,0.92 -0.54,0.17 -0.07,-1.38 -0.92,-0.12 -0.51,0.31 0.02,0.4 z","秋田県":"m 323.48993,155.40889 -0.69,-2.75 -1.39,-1.62 0.51,-0.81 0.74,0.23 0.6,0.89 0.19,-1.14 -0.26,-0.41 0.4,-0.61 0.19,-1.4 -0.34,-1.41 -1.07,-0.44 -0.45,0.43 -0.54,0.81 -0.61,2.06 0.54,0.42 -0.08,1.26 -0.75,-0.29 -0.89,0.15 -0.19,0.25 0.17,0.85 -2.1,-0.09 -0.96,-1.84 -0.22,-1.3 0.14,-0.73 1.93,1.32 0.67,-0.21 1.48,-1.46 0.87,-1.57 0.8,-2.39 0.6,-3 0.03,-1.67 -1.72,-1.81 0,0 0.51,-0.11 1.13,0.35 0.26,-0.87 0.77,-0.35 0.54,0.32 0.21,0.49 1.48,-0.13 0.81,0.28 1.35,-0.38 0.86,0.18 0.5,-1 1.31,-0.11 0.27,0.84 0.8,0 1.15,1.19 1,-0.84 1.25,0.84 0.79,-0.63 0.76,-0.05 0.72,-0.62 0.71,0.1 0.24,-1.08 1.23,-0.49 -0.16,2.35 2.13,-0.23 0.28,1.84 -0.41,0.27 -0.5,1.22 0.14,1.31 0,0 -0.4,0.57 -0.61,0.22 -0.81,1.11 0.4,0.49 -0.15,1.56 -0.52,0.46 -0.05,2.68 0.62,2.5 -0.56,0.18 -0.49,-0.48 -0.82,0.45 0.07,1.06 1.12,0.66 -0.82,1.47 -0.39,0.14 0.66,1.17 0.13,1.08 -0.51,1.19 -0.27,-0.03 -0.61,0.86 -0.42,0.11 0.21,0.72 -0.43,1.34 -0.78,0.85 0.05,0.81 -0.45,0.12 -0.05,0.65 0.39,0.09 0.6,1.25 -0.15,0.92 0.53,0.75 1.12,0.77 -0.33,1.06 0.85,0.44 -0.6,0.3 -0.47,0.83 0.27,0.22 -0.28,0.97 0.97,0.38 0.14,0.4 -0.79,1.37 0.08,1.15 0,0 -0.71,0.17 -1.64,1.57 -1.76,0.36 -0.27,-0.18 0,0 -0.24,-0.45 -1.52,-0.53 -0.58,-1.8 -1.06,-0.08 -0.35,-0.77 -1.08,0.27 -3.08,-0.94 -0.79,-0.7 -0.71,-0.18 -0.2,-1.17 -0.98,0.24 -0.37,0.46 -2.51,-0.41 0,0 0.68,-1.47 -0.23,-0.93 0.39,-0.78 -0.04,-0.53 0.39,-0.61 0.7,-0.11 0.94,-2.39 0.8,-4.19 0.04,-4.1 z","山形県":"m 327.89993,199.31889 -0.3,1.71 0.04,2.01 0.55,0.41 -1.33,1.61 -1.3,-0.26 -0.74,0.56 -1.47,-1.12 -1.23,0.46 -0.97,-1.68 -0.33,0.35 -0.63,0.07 -0.61,-0.39 -0.94,0.58 -0.63,-0.68 -0.79,0.18 0,0 -0.45,-0.77 -0.45,0.13 -0.66,-0.32 -0.66,-1.16 0.59,-3.17 0.69,-0.51 -0.35,-0.76 0.34,-0.82 -0.16,-1.31 0.52,-0.82 1.58,0.22 1.37,-0.86 0.79,-1.59 -1.15,-1.23 -1.84,-0.48 -0.8,-1.13 0.4,-1.99 -0.24,-0.29 -1.48,-0.32 -1.81,-0.96 0,0 1.17,-3.08 1.74,-1.51 1.14,-1.5 1.13,-4.08 0.61,-1.04 0.7,-2.64 -0.18,-0.58 0,0 2.51,0.41 0.37,-0.46 0.98,-0.24 0.2,1.17 0.71,0.18 0.79,0.7 3.08,0.94 1.08,-0.27 0.35,0.77 1.06,0.08 0.58,1.8 1.52,0.53 0.24,0.45 0,0 -0.23,0.35 1.06,1.02 0.19,1.06 0.83,0.45 -0.68,1.1 0.22,0.97 -0.43,1.15 -0.4,0.1 -0.66,-0.35 -0.1,0.23 0.61,1.37 0.03,0.54 -0.38,0.65 0.27,0.91 0.6,0.39 0.2,0.7 -0.61,1.6 -1.09,1.14 0.16,0.6 -1.05,1.32 -0.16,1.02 0.23,1.23 -1.11,1.58 -0.19,1.02 -0.99,0.55 -1.72,0.01 0.07,1.99 z","福島県":"m 341.40993,223.74889 -0.62,0.81 -2.49,1.19 -0.39,0.66 0.04,0.48 0,0 -3.43,-1.04 -0.57,-1.03 -0.34,0.46 0.46,1.3 -1.12,0.49 -1.46,1.4 -0.43,-0.57 -1.14,-0.42 -0.33,-1.16 -0.82,-0.25 -0.76,-1.02 -0.55,-0.03 0,0 -0.33,-0.33 0.16,-1.86 -0.85,0.05 -0.23,-0.94 -1.02,-0.98 -2.39,-1 -2.41,-0.28 -1.36,0.59 -0.18,0.91 -2.79,0.87 -0.26,0.42 -0.79,0.19 -0.23,0.44 -0.63,0.09 -0.92,0.74 -1.36,0.24 -0.71,1.02 -0.94,0.43 0,0 -2.3,-0.72 -0.52,0.2 -0.01,-0.37 0,0 0.24,-0.42 -0.11,-1.34 0.22,-0.78 -0.42,-1.39 0.35,-1.28 -0.47,-0.93 -0.68,-0.16 -0.59,-0.8 0.97,-1.4 0.2,-1.16 0.14,-1.19 -0.67,-0.56 0.57,-0.92 2.15,-0.24 0.55,-0.29 0.68,0.24 0.32,-1.19 0.41,-0.16 0.47,-0.04 0.39,0.32 0.37,-0.24 1.26,0.22 0.48,-0.23 -0.38,-0.82 0.09,-0.81 -0.42,-1.03 0.03,-0.73 1.53,-1.04 -0.13,-0.24 0.71,-1.3 1.58,-1.71 0,0 0.79,-0.18 0.63,0.68 0.94,-0.58 0.61,0.39 0.63,-0.07 0.33,-0.35 0.97,1.68 1.23,-0.46 1.47,1.12 0.74,-0.56 1.3,0.26 1.33,-1.61 -0.55,-0.41 -0.04,-2.01 0.3,-1.71 0,0 1.39,0.66 1.13,-0.57 1.14,0.69 0.37,1.09 2.65,-0.27 0.82,0.28 0.56,0.46 -0.18,1.14 0.28,0.75 0.63,0.5 1.21,0.27 0.15,-0.16 -0.47,-0.39 1.58,0.06 0.13,-0.22 -0.03,-2.17 0.72,-0.27 0.69,0.18 0,0 0.38,1.28 0.71,0.43 0.05,1.28 0.44,0.75 0.55,6.03 0,3.31 -1.4,9.34 z m -3.43,3.16 0,0 0.03,0.01 -0.03,-0.01 z","茨城県":"m 333.51993,240.30889 -0.1,2.12 0.89,3.27 2.68,5.5 1.63,2.49 0.82,0.47 0.04,0.45 0,0 -2.5,-1.54 -1.11,-1.53 -1.23,-0.26 -1.13,-0.97 -0.91,0.04 -1.08,-0.52 -2.01,0.52 -0.86,0.82 -0.8,-0.23 -0.59,0.4 -0.86,-0.11 -1.02,0.41 -0.58,-0.72 -2.46,-0.86 -1.04,-0.7 -0.2,-0.71 -0.72,-0.24 -1.63,-2.01 -0.33,-0.84 -0.42,-0.03 0,0 -0.39,0.35 -0.39,-0.1 -0.87,-1.96 0.17,-0.89 0,0 0.73,-0.06 1.65,-0.87 0.55,-1.69 1.13,0.28 0.12,-0.88 1,-0.47 0.13,-0.45 1.56,-0.08 0.26,-0.13 0.05,-0.52 0.67,0.24 0.41,-0.46 0.44,-0.02 0.28,0.39 0.67,-0.21 0.21,-1.17 0.92,-1.85 -0.02,-1.81 -0.57,-1.95 0.28,-0.38 0.95,-0.21 0.1,-0.31 -0.63,-1 0.22,-1.3 -0.28,-0.99 0.09,-1.99 0,0 0.55,0.03 0.76,1.02 0.82,0.25 0.33,1.16 1.14,0.42 0.43,0.57 1.46,-1.4 1.12,-0.49 -0.46,-1.3 0.34,-0.46 0.57,1.03 3.43,1.04 0,0 0.04,0.02 0,0 0.03,0.01 0,0 0.18,0.64 -0.63,0.17 -0.49,0.95 -1.18,4 -0.7,1.17 -0.78,2.27 0.16,2.88 -1.04,1.29 z","栃木県":"m 327.45993,225.02889 -0.09,1.99 0.27,0.99 -0.22,1.3 0.62,1 -0.09,0.32 -0.95,0.21 -0.28,0.38 0.57,1.95 0.02,1.81 -0.92,1.86 -0.21,1.17 -0.67,0.2 -0.28,-0.39 -0.45,0.02 -0.41,0.47 -0.68,-0.24 -0.05,0.52 -0.26,0.13 -1.56,0.08 -0.13,0.45 -1,0.47 -0.12,0.88 -1.13,-0.28 -0.56,1.69 -1.64,0.87 -0.73,0.06 0,0 -0.84,-0.41 0,0 -0.51,-0.79 0.09,-0.28 -0.38,-0.24 -1.11,0.18 -0.71,-0.43 -1.01,0.29 -1.11,-0.97 0.04,-0.58 -1.05,-0.78 0.18,-0.96 1.19,-1.55 -0.33,-0.76 0.4,-1.2 0.82,-0.65 -0.34,-0.68 -1.23,0.07 -1.47,-0.74 0.18,-1.37 0.59,-0.89 -0.28,-1.17 1.02,-1.41 -1.02,-0.44 0.58,-1.54 0,0 0.94,-0.43 0.71,-1.02 1.35,-0.24 0.92,-0.75 0.63,-0.09 0.23,-0.43 0.79,-0.2 0.26,-0.41 2.8,-0.87 0.18,-0.91 1.36,-0.59 2.42,0.28 2.39,1 1.02,0.98 0.23,0.93 0.85,-0.05 -0.16,1.86 z","群馬県":"m 315.66993,242.52889 -0.31,0.58 -0.49,0.18 -0.52,-0.48 -2.54,0.48 -1.81,-1.34 -0.86,0.21 -0.97,-0.29 -0.6,0.15 -1.69,-0.86 -0.7,-0.05 -1.23,1.97 -0.02,0.93 -0.42,0.76 -1.53,0.07 -0.46,0.78 -1.52,0.4 -0.92,1.01 -1.23,0.02 -0.75,1.01 0,0 -0.36,0.09 -0.36,-0.52 -0.61,-0.19 -0.38,-1.77 0.33,-0.35 -0.28,-0.67 -0.65,-0.08 -0.44,-0.76 0.16,-0.17 0.46,0.33 0.45,-0.48 0.03,-0.81 -0.42,-0.44 -0.23,-1.11 1.03,-0.68 0.07,-1.48 -0.29,-1.15 -0.83,-0.25 -0.7,0.1 -0.44,0.4 -0.88,-0.25 -0.21,0.31 -0.43,-0.07 -1.25,-0.74 -0.06,-1.3 0.6,-1.66 -0.02,-0.99 0.96,-1.18 0.96,-0.16 0.01,-1.09 1.79,-0.36 1.55,-0.83 0,0 0.25,0.17 0.36,-0.63 1.2,0.44 0.79,-0.67 -0.1,-1 0.64,0.03 1.49,-0.62 -0.25,-0.44 0.29,-0.95 0.85,0.11 0.09,-0.26 -0.27,-1.93 1.64,-0.28 0.82,-0.73 0.12,-0.95 1.54,1.55 0.11,0.76 0.92,0.07 0.23,0.34 0,0 0.01,0.37 0.52,-0.2 2.3,0.71 0,0 -0.58,1.54 1.02,0.44 -1.02,1.41 0.28,1.17 -0.59,0.89 -0.18,1.37 1.47,0.74 1.23,-0.07 0.34,0.68 -0.82,0.65 -0.4,1.2 0.33,0.76 -1.19,1.55 -0.18,0.96 1.05,0.78 -0.04,0.58 1.11,0.97 1.01,-0.29 0.71,0.43 1.11,-0.18 0.38,0.24 -0.09,0.28 z","埼玉県":"m 297.31993,250.08889 0.2,-0.52 -0.52,-1.05 0.1,-0.46 0,0 0.75,-1.01 1.23,-0.02 0.92,-1.01 1.52,-0.4 0.46,-0.78 1.53,-0.07 0.42,-0.76 0.02,-0.93 1.23,-1.97 0.7,0.05 1.69,0.86 0.6,-0.15 0.97,0.29 0.86,-0.21 1.81,1.34 2.54,-0.48 0.52,0.48 0.49,-0.18 0.31,-0.58 0,0 0.84,0.41 0,0 -0.17,0.89 0.86,1.96 0.39,0.1 0.39,-0.35 0,0 0.71,1.4 0.06,1.04 1.67,3.22 -0.22,1.33 -0.35,0.27 0,0 -0.92,0.07 -0.17,-0.42 -0.52,0.14 -0.45,-0.28 -0.41,0.74 -1.78,-0.31 -0.67,0.8 -0.55,-0.29 -0.91,0.37 -0.28,-0.87 -1.59,0.75 -1.25,0.03 -0.53,-0.6 -0.78,-0.15 -0.41,-0.87 -2.1,-0.15 -1.03,-0.56 -1.66,-0.28 -0.7,-0.54 -1.39,0.58 -0.18,0.44 0,0 -1.09,0.29 -0.69,-0.53 -1.16,-0.2 -0.29,-0.64 z","千葉県":"m 319.14993,263.11889 0.14,-0.21 0.96,0.42 0.39,-0.47 -0.3,-0.72 0.09,-0.58 1.35,-0.38 -0.12,-0.51 0.28,-0.13 0.24,0.38 1.51,-2.16 0.57,0.45 0.23,-0.35 -0.54,-1.29 -0.76,-0.83 -1.21,-1.19 -0.69,0.29 -0.35,-0.76 0,0 -1.08,-2.26 0,0 0.34,-0.26 0.22,-1.33 -1.68,-3.22 -0.05,-1.04 -0.71,-1.41 0,0 0.42,0.03 0.33,0.84 1.63,2.01 0.72,0.24 0.2,0.71 1.04,0.7 2.46,0.86 0.58,0.72 1.02,-0.41 0.86,0.11 0.59,-0.4 0.8,0.23 0.86,-0.82 2.01,-0.52 1.08,0.52 0.91,-0.04 1.13,0.97 1.23,0.26 1.11,1.53 2.5,1.54 0,0 -0.11,0.65 -0.76,-0.51 -1.5,0.5 -0.8,-0.22 -0.75,0.19 -2.72,2.07 -1.39,1.57 -1.12,2.16 -0.29,2.32 0.47,1.23 -0.61,2.85 -0.67,0.14 -0.47,1.02 -0.28,0.1 -2.15,0.62 -0.23,-0.44 -1.28,0.19 -0.81,1.1 -1.97,1.36 -0.51,1.21 0.1,0.58 -0.45,0.61 -1.04,0.43 -1.17,-0.21 -0.19,-0.72 -1.31,-0.67 0.03,-0.29 0.8,0.11 1.25,-0.56 -0.78,-1.66 0.46,-0.5 -0.36,-0.36 0.29,-0.7 -0.41,-0.57 0.01,-0.83 0.92,-0.71 0.08,-0.52 -0.44,-0.75 0.06,-0.39 -0.75,-0.46 0.54,-1.46 z","東京都":"m 310.35993,279.40889 -0.68,-0.39 -0.14,-0.41 -0.06,-1.39 0.23,-0.5 1.22,0.43 0.52,0.92 -0.16,1.5 -0.93,-0.16 z m -2.11,6.15 -0.33,2.29 -0.49,-0.4 -0.06,-0.52 0.88,-1.37 z m -1.42,2.19 0.25,0.27 -0.61,0.2 0.36,-0.47 z m 12.32,-31.08 -0.82,-0.06 -0.2,-0.93 -0.5,0.44 -0.3,1.56 0.32,0.75 0.25,-0.15 0.44,0.71 -0.87,-0.2 -0.93,0.29 0,0 -0.01,-0.38 -0.48,-0.23 -0.33,-0.67 -2.68,-1.27 -0.76,0.91 -0.49,-0.47 -0.22,0.23 0.79,0.62 -0.19,2.02 -0.3,0.03 -1.35,-1.89 -2.15,-0.7 -0.86,0.16 -0.59,-0.99 -0.61,0.03 -0.46,-0.55 -0.6,-0.13 0,0 -2.1,-1.16 -1.58,-3.24 0,0 0.19,-0.44 1.38,-0.58 0.71,0.54 1.66,0.29 1.03,0.56 2.1,0.15 0.41,0.87 0.78,0.16 0.53,0.6 1.25,-0.04 1.59,-0.75 0.28,0.87 0.92,-0.37 0.55,0.29 0.67,-0.8 1.78,0.32 0.41,-0.75 0.45,0.28 0.52,-0.14 0.17,0.42 0.93,-0.07 0,0 1.08,2.26 0,0 0.35,0.76 -0.56,0.32 0.4,0.38 -0.83,0.57 -1.17,-0.43 z m -5.62,37.62 0.27,-0.46 -0.03,-0.53 -0.52,-0.53 -0.93,0.11 -0.4,1 0.18,0.63 0.69,0.09 0.74,-0.31 z m 4.5,23.31 0.97,0.6 0.15,-0.7 0.39,-0.09 -0.25,-0.91 -0.55,-0.05 -0.88,-0.9 -0.48,0.01 -0.16,0.72 0.28,0.56 0.42,0.13 0.11,0.63 z m 0,0 0.97,0.6 0.15,-0.7 0.39,-0.09 -0.25,-0.91 -0.55,-0.05 -0.88,-0.9 -0.48,0.01 -0.16,0.72 0.28,0.56 0.42,0.13 0.11,0.63 z","神奈川県":"m 301.02993,262.33889 0.41,-1.13 1.79,-0.83 0.46,-0.65 0.71,-0.1 0.49,-0.52 0.34,-0.7 0.02,-2.61 0,0 0.6,0.13 0.46,0.55 0.61,-0.03 0.59,0.99 0.86,-0.16 2.17,0.71 1.35,1.89 0.3,-0.03 0.19,-2.02 -0.79,-0.62 0.22,-0.23 0.49,0.47 0.76,-0.91 2.68,1.27 0.33,0.67 0.48,0.23 0.01,0.38 0,0 0.64,-0.19 0,0 0.01,0 0,0 0.03,0 0,0 0.02,0 0,0 0.42,0.73 -1.49,0.78 -0.74,-0.06 -0.41,0.41 0.38,0.45 0.4,-0.12 0.4,0.29 -0.41,0.88 -0.35,-0.25 -0.47,0.08 -0.1,0.39 0.49,0.26 0.27,1.32 -0.34,0.7 0.96,0.78 1.07,0.23 -0.43,1.06 -0.71,0.09 -0.65,0.55 0.12,0.59 0.34,0.09 -0.04,0.43 -1.34,-0.03 0.15,-1.18 -0.33,-1.18 -0.63,-0.68 0.06,-0.63 -2.54,-0.62 -2.45,0.34 -2.12,0.66 -1.16,0.93 -0.17,2.09 -0.64,0.35 0,0 -1.52,-0.21 -0.13,-0.68 -0.7,-0.54 -0.24,-1.51 0.57,-0.63 0.27,-0.96 -0.34,-1.53 -0.15,-0.24 -1.53,0.01 z","新潟県":"m 287.08993,219.25889 1.85,-1.22 2.56,-2.64 2.31,-1.3 2.29,-3.85 0.84,-0.58 0.68,-1.18 1.38,-4.61 0.91,-1.1 4.07,-2.93 2.38,-0.63 1.71,-1.11 1.75,-1.88 1.24,-2 0.41,-1.59 0.13,-3.88 1.85,-3.75 0,0 1.81,0.96 1.48,0.32 0.24,0.29 -0.4,1.99 0.8,1.13 1.84,0.48 1.15,1.23 -0.79,1.59 -1.37,0.86 -1.58,-0.22 -0.52,0.82 0.16,1.31 -0.34,0.82 0.35,0.76 -0.69,0.51 -0.59,3.17 0.66,1.16 0.66,0.32 0.45,-0.13 0.45,0.77 0,0 -1.58,1.71 -0.71,1.3 0.13,0.24 -1.53,1.04 -0.03,0.73 0.42,1.03 -0.09,0.81 0.38,0.82 -0.48,0.23 -1.26,-0.22 -0.37,0.24 -0.39,-0.32 -0.47,0.04 -0.41,0.16 -0.32,1.19 -0.68,-0.24 -0.55,0.29 -2.15,0.24 -0.57,0.92 0.67,0.56 -0.14,1.19 -0.2,1.16 -0.97,1.4 0.59,0.8 0.68,0.16 0.47,0.93 -0.35,1.28 0.42,1.39 -0.22,0.78 0.11,1.34 -0.24,0.42 0,0 -0.23,-0.34 -0.92,-0.07 -0.11,-0.76 -1.54,-1.55 -0.12,0.96 -0.82,0.73 -1.63,0.28 0.27,1.93 -0.1,0.25 -0.84,-0.1 -0.29,0.95 0.25,0.44 -1.49,0.62 -0.65,-0.03 0.11,1 -0.79,0.67 -1.2,-0.44 -0.36,0.63 -0.25,-0.16 0,0 -0.12,-0.48 -0.38,-0.25 0.52,-0.85 -0.23,-0.46 0.14,-0.73 -0.98,-0.45 -1.03,-1.09 -0.04,-1.55 -0.42,-0.94 -0.81,-0.23 -2.56,0.81 -0.73,1.56 -1.19,0.53 -0.26,1.65 -0.25,0.04 -0.29,-0.63 -0.85,-0.06 -1.01,0.66 -1.24,0.02 -0.93,1.06 -0.95,-0.69 0.55,-1.29 -0.37,-0.56 -1.86,-0.39 -1.01,0.09 0.08,1.29 -0.78,1.31 -1.37,1.05 0,0 -0.59,-1.68 0,-0.77 -0.39,-0.6 -0.03,-1.19 -0.82,-0.25 -0.7,-0.81 0,0 5.42,-1.98 1.81,-1.33 0.86,-0.3 0.92,-1.1 1.11,0.28 1.2,-0.21 z m 5,-24.77 -0.59,1.26 0.19,1.07 0.7,0.3 1.61,-0.65 0.2,0.25 -1.42,3.93 -2.75,2.23 -1.1,0.06 -1.01,0.61 -0.74,-0.15 -0.21,-0.47 1.31,-0.57 0.34,-0.84 -0.1,-0.85 1.11,-1 0.23,-0.89 -0.25,0.41 -0.52,-0.58 -0.61,-0.1 -0.56,1.05 -0.41,-0.24 0.01,-0.88 -0.23,-0.15 0.35,-0.35 0.03,-1.37 0.98,-1.25 0.7,-1.59 0.78,-0.38 0.68,-0.99 0.71,-0.18 0.46,-1.54 1.09,-0.26 -0.44,3.21 -0.54,0.9 z","富山県":"m 265.53993,228.68889 1.31,0.68 0.98,-0.23 1.94,0.09 1.17,-1.11 0.36,-1.01 -0.03,-1.21 0.37,-0.71 1.34,-0.71 2.78,-0.6 0,0 0.7,0.81 0.82,0.25 0.03,1.2 0.39,0.6 0,0.77 0.59,1.68 0,0 -0.2,4.18 -1.18,0.7 -0.11,0.77 0.21,-0.04 0.12,0.49 -0.61,0.17 -0.39,0.53 0.02,0.75 -0.42,0.81 -0.9,0.86 0,0 -0.94,-0.07 -0.84,-0.82 -0.71,0.34 -1.13,-0.35 -0.28,-0.78 -1.35,0.8 -0.21,-0.04 -0.04,-0.88 -0.59,-0.05 -1.46,0.69 -0.25,-0.44 -0.55,0.02 -2.08,2.02 -0.25,1.15 -1.39,1.22 -0.34,-0.08 0.26,-0.73 -0.34,-0.77 -0.92,-0.51 -0.35,0.36 -0.25,-0.59 -0.77,0.56 -0.29,1.06 -0.58,0.08 0,0 -0.15,-0.89 0.32,-0.42 -0.45,-1.89 0.75,-2.95 -0.46,-0.58 -0.19,-1.13 0.77,-1.23 -0.23,-0.46 0.16,-0.97 0.55,-0.65 0.6,-3.49 1.4,-1.37 0.73,-0.26 1.24,0.1 0,0 -1.33,2.29 1.42,1.56 0.69,0.5 z","石川県":"m 257.72993,221.14889 -0.06,-1.29 -0.32,-0.14 -0.36,0.34 -0.3,-0.28 0.61,-2.33 0.4,-0.35 0,-1.67 0.35,-0.38 1.44,-1.17 1.13,-0.51 1.13,0.28 2.9,-1.48 0.42,-0.58 0.98,-0.48 1.27,-0.17 1.32,-0.71 1.03,0.13 0.47,0.66 -0.24,0.47 0.41,0.81 -0.61,0.29 -1.01,-0.04 -0.53,0.36 -0.28,1.17 0.6,1.05 -0.66,0.98 -1.79,-0.05 -0.89,0.5 -0.57,1.49 -1.16,0.86 -0.56,-0.53 -0.49,-0.08 0.17,-0.61 -0.35,0 -1.46,2.17 0.54,0.23 -0.17,0.62 -0.51,0.12 0.12,0.43 -0.26,0.39 0.56,0.09 0.56,-0.57 1.13,1.11 0.75,-0.65 0.2,-0.68 0.56,0 0.04,3.49 0,0 -1.24,-0.1 -0.72,0.26 -1.4,1.37 -0.6,3.49 -0.55,0.65 -0.16,0.98 0.23,0.46 -0.76,1.23 0.19,1.13 0.46,0.58 -0.75,2.96 0.45,1.88 -0.32,0.42 0.14,0.88 0,0 0.25,0.58 0.76,0.43 0.04,0.39 -0.94,1.68 -0.6,0.23 0.22,0.73 -0.5,1.09 0,0 -1.89,0.48 -0.24,-0.62 -1.86,-1.46 -1.75,0.42 -0.47,-0.05 -0.65,-0.76 -0.9,0.13 -0.41,-0.38 -0.25,-1.25 -1.68,-1.59 0,0 1.1,-1.4 0.92,-0.32 1.41,-1.36 4.47,-6.03 1.09,-1.97 1.33,-3.8 0.04,-2.3 -0.95,-1.48 -0.02,-0.87 z","福井県":"m 238.25993,258.18889 1.16,0.72 0.07,0.38 0.31,-0.04 0.42,-0.26 -0.65,-0.81 0.2,-0.13 0.54,0.36 0.37,-0.65 -0.58,-0.45 -0.25,-0.84 0.59,0.15 0.43,0.69 0.76,-0.4 0.15,0.35 1.22,-0.36 0.23,-0.43 -0.25,-0.32 0.06,-0.95 -0.43,-0.68 1.24,-0.99 0.39,0.6 -0.23,1.43 0.36,0.54 0.6,-0.11 0.48,-1.52 0.02,-1.28 -0.57,-1.13 -1.52,-1.52 0.08,-1.1 -0.79,-1.19 1.06,-1.27 0.35,-1.49 2.1,-3.09 -0.24,-0.66 0.85,0 1.53,-1.09 0,0 1.68,1.59 0.25,1.25 0.41,0.38 0.9,-0.13 0.65,0.76 0.47,0.05 1.75,-0.42 1.86,1.46 0.24,0.62 1.89,-0.48 0,0 0.21,0.49 -0.49,0.37 -0.25,1.39 0.5,0.37 -0.05,0.53 0.79,0.28 -0.13,0.49 0.64,0.53 0.3,1.22 -0.63,0.46 -0.17,0.78 -1.34,-0.02 -1.13,0.49 -0.42,-0.52 -0.46,0.45 -0.52,-0.17 -0.49,0.44 -0.82,-0.21 -0.56,0.77 -0.3,-0.51 -1.06,0.02 -1.17,-0.42 -0.9,0.48 -0.01,0.97 -0.99,1.64 0,0 -1.81,-0.94 -0.67,0.13 -0.31,0.67 0.83,1.76 -0.13,0.75 -1.1,-0.32 -0.35,1.07 -1.29,0.13 -0.45,0.87 -0.46,0.1 -0.77,-0.77 -1.04,2.77 -0.57,0.28 -0.35,-0.4 -0.66,-0.01 -0.05,0.5 -0.37,0.1 -0.45,0.74 0,0 -1.37,0.26 -1.51,-0.59 -1.73,-0.19 -0.13,-0.87 -1.31,-1.21 0.29,-1 -0.52,-0.42 0.41,-0.9 0,0 0.88,0.17 -0.21,1.09 0.18,0.25 2.58,0.39 1.78,-0.38 0.27,-0.88 -0.65,0.27 -0.03,-0.5 -0.57,-0.11 0.52,-0.59 0.41,-0.08 z","山梨県":"m 305.23993,255.79889 -0.02,2.61 -0.34,0.7 -0.49,0.52 -0.71,0.1 -0.46,0.65 -1.79,0.83 -0.4,1.13 0,0 -0.67,0.39 -0.7,-0.07 -0.37,0.27 -2.8,0.47 -0.45,-0.97 -1.03,0.12 -0.57,-1.26 -0.99,0.91 0.05,1.71 -0.43,0.61 0.4,2.66 -0.72,0.63 -1.24,-0.12 -0.69,-0.5 -0.69,-2.69 -0.76,-0.36 -0.76,0.52 -0.68,-0.51 -0.33,-1.3 0.46,-0.93 -0.23,-1.07 0.38,-1.18 -0.94,-3.18 0,0 -0.73,-1.77 1,-1.1 -0.88,-0.86 0.97,-1.97 0.2,-0.12 0.72,0.62 1.77,-2.71 1.43,0.58 -0.01,0.67 0.48,0.53 0.48,-0.09 0.22,-0.41 1.76,0.03 0.54,1.14 0.97,-0.01 0.73,-0.94 0.4,0.01 0,0 1.02,0.23 0.29,0.64 1.16,0.2 0.69,0.53 1.09,-0.29 0,0 1.57,3.24 z","長野県":"m 274.32993,265.08889 -0.01,-0.53 0.84,-0.65 -0.26,-1.27 0.87,-0.29 -0.71,-0.98 0.65,-0.7 0,-0.91 -0.57,-0.54 -1.07,0.32 -0.31,-0.55 0.07,-1.1 -0.39,-0.45 0.43,-1.28 -0.78,-0.7 -0.8,-1.79 -1.23,-0.37 -0.05,-0.51 -1.04,-0.01 -0.29,-0.39 0.11,-0.54 0.59,-0.25 0.35,-1.06 1.15,-0.35 0.33,0.33 0.42,-0.07 0.52,-1.06 0.44,-0.1 0.37,-0.92 1,-0.76 0.39,-1.57 -0.72,-0.25 -0.46,-0.5 0.01,-0.81 0.75,-0.71 0.05,-0.52 -0.38,-0.55 1.39,-1.81 0.09,-0.78 -0.09,-0.53 -1.03,-0.66 -0.13,-0.51 0,0 0.9,-0.86 0.42,-0.81 -0.02,-0.75 0.39,-0.53 0.61,-0.17 -0.12,-0.49 -0.21,0.04 0.11,-0.77 1.18,-0.7 0.2,-4.18 0,0 1.37,-1.05 0.78,-1.31 -0.08,-1.29 1.01,-0.09 1.86,0.39 0.37,0.56 -0.55,1.3 0.95,0.69 0.93,-1.06 1.24,-0.03 1.01,-0.65 0.85,0.06 0.29,0.62 0.24,-0.04 0.26,-1.65 1.19,-0.53 0.73,-1.57 2.57,-0.81 0.81,0.23 0.42,0.94 0.04,1.55 1.03,1.09 0.98,0.45 -0.14,0.73 0.23,0.45 -0.52,0.86 0.38,0.24 0.12,0.48 0,0 -1.55,0.83 -1.79,0.36 -0.01,1.09 -0.96,0.16 -0.96,1.18 0.02,0.99 -0.6,1.66 0.06,1.3 1.25,0.74 0.43,0.07 0.21,-0.31 0.88,0.25 0.44,-0.4 0.7,-0.1 0.83,0.25 0.29,1.15 -0.07,1.48 -1.03,0.68 0.23,1.11 0.42,0.44 -0.03,0.81 -0.45,0.48 -0.46,-0.33 -0.16,0.17 0.44,0.76 0.65,0.08 0.28,0.67 -0.33,0.35 0.38,1.77 0.61,0.19 0.36,0.52 0.36,-0.09 0,0 -0.1,0.46 0.52,1.05 -0.2,0.52 0,0 -0.4,-0.01 -0.73,0.94 -0.97,0.01 -0.54,-1.14 -1.76,-0.03 -0.22,0.41 -0.48,0.09 -0.48,-0.53 0.01,-0.67 -1.43,-0.58 -1.77,2.71 -0.72,-0.62 -0.2,0.12 -0.97,1.97 0.88,0.86 -1,1.1 0.73,1.77 0,0 -0.58,1.64 -0.36,-0.14 -0.56,0.65 0.33,0.26 -0.41,0.56 0.42,1.31 -0.74,0.26 0,0.67 0.53,0.67 -0.14,0.72 -1.65,0.63 -1.21,1.01 -1.28,0.64 -0.21,0.43 -0.51,0.01 -0.46,0.93 -1.07,0.11 0,0 -0.84,0.26 -0.22,-0.39 -1.55,-0.3 -0.86,0.56 -1.25,0.26 0,-0.51 -0.63,-0.81 z","岐阜県":"m 251.72993,266.75889 -0.72,-0.69 0.32,-0.21 0.02,-0.93 0.32,-0.52 0.04,-1.34 0.55,-0.44 -0.53,-0.85 0.09,-1 -0.63,-0.64 0.24,-0.89 -0.55,-0.71 -0.31,0.5 -0.78,-0.29 0.12,-1.6 -0.66,-0.07 -0.26,-1.07 0,0 0.98,-1.64 0.01,-0.97 0.9,-0.48 1.17,0.42 1.06,-0.01 0.3,0.51 0.56,-0.77 0.82,0.22 0.48,-0.44 0.52,0.17 0.46,-0.44 0.41,0.52 1.13,-0.49 1.35,0.02 0.17,-0.78 0.62,-0.46 -0.3,-1.22 -0.64,-0.52 0.12,-0.49 -0.79,-0.28 0.05,-0.53 -0.49,-0.37 0.24,-1.39 0.5,-0.37 -0.21,-0.49 0,0 0.5,-1.09 -0.23,-0.74 0.61,-0.23 0.94,-1.67 -0.04,-0.39 -0.76,-0.43 -0.25,-0.58 0,0 0.58,-0.08 0.29,-1.06 0.77,-0.56 0.25,0.59 0.35,-0.36 0.92,0.51 0.34,0.77 -0.26,0.73 0.34,0.08 1.39,-1.22 0.25,-1.15 2.08,-2.02 0.55,-0.02 0.25,0.44 1.46,-0.69 0.59,0.05 0.04,0.88 0.21,0.04 1.35,-0.8 0.28,0.78 1.13,0.35 0.71,-0.34 0.84,0.82 0.94,0.07 0,0 0.13,0.51 1.03,0.66 0.09,0.53 -0.09,0.78 -1.39,1.81 0.38,0.55 -0.05,0.52 -0.75,0.71 -0.01,0.81 0.46,0.5 0.72,0.25 -0.39,1.57 -1,0.76 -0.37,0.92 -0.44,0.1 -0.52,1.06 -0.42,0.07 -0.33,-0.33 -1.15,0.35 -0.35,1.06 -0.59,0.25 -0.11,0.54 0.29,0.39 1.04,0.01 0.05,0.51 1.23,0.37 0.8,1.79 0.78,0.7 -0.43,1.28 0.39,0.45 -0.07,1.1 0.31,0.55 1.07,-0.32 0.57,0.54 0,0.91 -0.65,0.7 0.71,0.98 -0.87,0.29 0.26,1.27 -0.84,0.65 0.01,0.53 0,0 -0.8,0.08 -1.72,1.4 -0.99,-0.49 0.02,-0.32 -0.84,-0.04 0.07,-0.24 -0.75,-0.48 -0.63,0.02 -0.92,0.73 -0.85,0.17 -0.52,-0.71 -0.94,-0.39 -0.3,0.21 -0.32,-0.15 -0.27,-0.32 0.09,-0.49 -0.49,-0.2 0.03,-0.65 -1.18,-0.87 0.02,-0.56 -1.49,1.12 -1.66,0.5 -1.27,-0.15 -1.69,2.98 -0.22,2.19 0,0 -1.08,-0.12 -1.69,-2.5 z","静岡県":"m 304.84993,274.99889 -1.07,2.05 -1.23,1.02 -0.48,1.26 0.29,0.76 -0.45,0.17 -0.48,-0.25 -0.41,0.19 -0.2,0.52 -1.26,0.74 -0.38,-0.14 -1.08,-1.02 0.23,-0.29 -0.14,-0.37 -0.73,-0.33 0.01,-0.81 0.74,-0.73 -0.48,-1.08 0.27,-0.2 -0.2,-1.79 0.67,-0.61 -0.54,-1.53 0.49,-1.23 2.05,0.16 0.27,-0.71 -1.78,-1.59 -2.32,-0.51 -2.74,0.82 -0.9,1.57 0.4,0.5 -0.22,0.6 -3.07,1.66 -0.8,1.34 0.18,1 -0.69,1.23 -1.52,1.15 -0.54,1.37 0.01,0.72 0.75,0.71 -0.09,0.22 -4.47,-1.58 -2.06,-0.07 -1.84,0.45 -2.66,-0.61 -3.56,-0.07 0,0 -0.16,-2.32 0.43,-1.23 2.75,-1.54 1.28,-1.92 0.03,-1.06 1.46,-2 0.47,-0.24 -0.08,-0.47 0.57,-0.58 -0.51,-0.5 0.31,-0.98 0,0 1.07,-0.11 0.46,-0.93 0.51,-0.01 0.21,-0.43 1.28,-0.64 1.21,-1.01 1.65,-0.63 0.14,-0.72 -0.53,-0.67 0,-0.67 0.74,-0.26 -0.42,-1.31 0.41,-0.56 -0.33,-0.26 0.56,-0.65 0.36,0.14 0.58,-1.64 0,0 0.94,3.18 -0.38,1.18 0.23,1.07 -0.46,0.93 0.33,1.3 0.68,0.51 0.76,-0.52 0.76,0.36 0.69,2.69 0.69,0.5 1.24,0.12 0.72,-0.63 -0.4,-2.66 0.43,-0.61 -0.05,-1.71 0.99,-0.91 0.57,1.26 1.03,-0.12 0.45,0.97 2.8,-0.47 0.37,-0.27 0.7,0.07 0.67,-0.39 0,0 1.51,-0.03 0.15,0.24 0.35,1.52 -0.28,0.97 -0.57,0.62 0.24,1.52 0.7,0.54 0.13,0.68 1.52,0.21 0,0 -0.67,0.97 -0.14,1.01 0.63,0.25 -0.13,1.33 1.03,0.83 -0.11,1.53 z","愛知県":"m 260.23993,277.87889 -0.17,-0.35 0.5,-1.77 -0.86,-1.4 0.11,-1.46 0.46,-1.37 -0.25,-0.32 -0.89,0.36 -1.14,-0.35 0,0 -0.97,-1.57 -0.32,-1.21 0,0 0.22,-2.19 1.69,-2.97 1.28,0.15 1.66,-0.5 1.48,-1.13 -0.02,0.57 1.18,0.87 -0.03,0.65 0.5,0.21 -0.09,0.48 0.27,0.32 0.32,0.15 0.3,-0.21 0.94,0.39 0.52,0.71 0.85,-0.17 0.92,-0.73 0.63,-0.01 0.75,0.47 -0.07,0.24 0.84,0.05 -0.02,0.31 0.99,0.5 1.72,-1.4 0.8,-0.08 0,0 -0.32,0.83 0.64,0.81 -0.01,0.51 1.26,-0.26 0.85,-0.55 1.56,0.3 0.22,0.39 0.84,-0.27 0,0 -0.31,0.98 0.52,0.5 -0.58,0.57 0.08,0.47 -0.46,0.24 -1.46,2 -0.03,1.06 -1.28,1.93 -2.75,1.53 -0.43,1.23 0.16,2.32 0,0 -3.41,0.79 -3.43,1.23 -2.03,0.27 -0.26,-0.21 0.8,-1.71 0.49,0.05 0.25,0.57 2.36,-1.02 0.86,-0.53 -0.1,-0.44 0.45,-0.36 0.48,0.15 0.22,-0.19 0.21,-1.14 -0.57,-0.7 -1.69,-0.31 -0.52,0.46 -0.24,0.93 -0.81,-0.57 -2.13,0.25 -1.42,-1.37 0.31,-1.08 -0.44,-0.19 -0.42,0.59 -0.27,2.22 1.02,0.93 0.15,0.88 -1.69,-0.6 -0.77,-0.73 z","三重県":"m 257.23993,288.86889 -0.19,0.13 0.66,-1.2 -0.57,-0.33 -0.66,1.41 -1.1,0.74 -0.37,0.05 -0.27,-0.79 -0.28,0.09 -0.23,0.84 -0.09,-0.69 -0.7,-0.01 0.28,0.94 -0.22,0.24 -2.95,0.72 -0.41,-0.11 -0.64,0.55 -0.55,1.01 0.35,0.61 0.42,-0.06 -0.35,0.69 -0.61,0.1 -0.37,-0.54 -0.41,0.11 0.18,0.32 -0.7,0.24 0.18,0.32 0.68,-0.1 0.01,0.68 0.72,0.37 -0.17,1.2 -0.66,0.09 -0.78,1.13 -0.94,0.18 -0.41,0.66 -0.61,-0.03 -1.06,1.88 -0.72,2 0,0 -1.29,-0.27 -1.7,-1.94 0.07,-1.92 0,0 1.1,-1.72 1.21,-0.39 0.83,-1.12 1.62,0.25 -0.14,-1.33 0.24,-0.27 0.12,-1.75 -0.37,-0.68 0.73,-1.36 -0.69,-1.15 0.67,-0.36 -1.16,-1.85 0.5,-0.95 2.18,-0.32 0.39,-0.94 -0.29,-0.96 -0.65,0.26 -0.46,-1.01 -0.82,0.27 -1.04,-0.51 -0.26,-0.41 0.44,-1 -0.05,-0.6 0.38,-0.52 -0.8,-1.57 0,0 -0.45,-1.21 0,0 1.34,-0.55 -0.07,-0.51 0.77,-0.63 -0.08,-0.25 -0.62,-0.05 -0.07,-0.25 0.47,-0.39 0.32,0.38 1.02,-0.02 1.34,0.66 2.33,-1.13 0.21,-0.92 0.79,-1.1 0.04,-1.38 0.73,-2.5 -0.71,-0.73 -0.08,-0.85 0,0 0,0 0,0 2.21,-0.95 1.7,2.49 1.08,0.12 0,0 0.32,1.21 0.97,1.57 0,0 -0.76,0.2 -0.92,0.69 -0.36,1.02 0.26,1.12 -1.93,2.95 -0.56,1.63 0.06,0.66 0.67,0.29 -0.38,1.33 2.1,0.61 0.28,0.68 1.28,0.47 1.08,0.81 1.18,0.03 0.22,0.65 0.56,0.13 -0.21,0.28 0.16,0.28 0.71,-0.13 0.28,0.29 0.08,0.73 -1.13,0.67 0.11,0.33 0.63,0.14 -0.63,0.71 0.29,0.47 -0.46,1.27 -0.97,0.27 -1.37,-0.47 1.08,-0.16 0.54,0.27 0.07,-0.65 -0.48,-0.12 -0.27,0.2 -1.46,-0.34 -0.53,0.36 z","滋賀県":"m 251.72993,266.75889 0.07,0.85 0.71,0.73 -0.73,2.5 -0.04,1.38 -0.78,1.1 -0.21,0.92 -2.34,1.13 -1.33,-0.66 -1.02,0.01 -0.33,-0.38 -0.47,0.39 0.07,0.26 0.62,0.04 0.08,0.26 -0.77,0.62 0.07,0.52 -1.34,0.55 0,0 -0.15,-0.41 0.26,-0.26 -0.61,-0.6 -0.4,0.15 -0.3,-0.37 -0.31,0.05 -0.13,-0.88 -0.73,0.38 -0.71,-0.47 0.24,-1.07 -0.89,-1.51 -0.29,-1.17 0.34,-0.25 0.31,-1.74 -0.43,-2.11 0.38,-1.44 -0.42,0.01 -1.18,-1.84 0,0 0.45,-0.74 0.37,-0.1 0.06,-0.5 0.65,0 0.35,0.4 0.57,-0.28 1.04,-2.76 0.77,0.77 0.46,-0.1 0.46,-0.88 1.29,-0.12 0.35,-1.07 1.1,0.32 0.14,-0.75 -0.83,-1.76 0.31,-0.67 0.67,-0.13 1.81,0.93 0,0 0.26,1.07 0.66,0.07 -0.12,1.6 0.78,0.29 0.31,-0.5 0.55,0.71 -0.24,0.89 0.63,0.64 -0.09,1 0.53,0.85 -0.55,0.44 -0.04,1.34 -0.32,0.52 -0.02,0.93 -0.32,0.21 z","京都府":"m 231.14993,270.89889 0.17,-0.53 0.37,-0.21 -0.29,-1.26 -0.97,-0.49 -0.86,0.18 -0.04,-0.74 -0.22,-0.06 -0.81,-0.04 -0.42,0.36 -0.56,-0.24 0.25,-0.55 -0.86,-0.83 -0.02,-0.77 -1.02,-0.03 -0.77,0.47 -1.32,-1.14 -1.49,-0.61 -0.02,-1.26 0.37,-1 1.14,0.55 0.91,-0.52 0.01,-2.63 -0.33,-0.54 -1.33,0.66 -0.72,-0.18 -0.21,-0.61 -0.86,-0.8 -0.02,-2.02 0,0 0.26,0.3 0.97,-0.02 0.59,-0.3 0.45,-0.78 0.81,0.06 1.92,-1.35 1.89,-0.6 1.08,0.68 0.66,1.2 -1.07,1.01 -0.19,0.74 -1.09,1.32 0.06,0.6 0.3,-0.01 0.59,-0.97 0.61,0.34 0.13,0.17 -0.64,0.55 1.35,0.61 0.25,-0.33 0.14,1.38 0.48,-0.48 0.84,0.21 0.05,-0.51 -1.26,-0.79 0.85,-0.68 0.93,-0.11 0.15,-0.58 0.35,-0.01 0.01,0.57 0.41,0.25 0,0 -0.41,0.89 0.52,0.42 -0.29,1.01 1.31,1.21 0.13,0.87 1.73,0.19 1.5,0.59 1.37,-0.26 0,0 1.18,1.84 0.42,-0.01 -0.38,1.44 0.43,2.11 -0.31,1.74 -0.34,0.25 0.29,1.17 0.89,1.51 -0.24,1.07 0.71,0.47 0.73,-0.38 0.13,0.88 0.31,-0.05 0.3,0.37 0.4,-0.15 0.61,0.6 -0.26,0.26 0.15,0.41 0,0 0.45,1.2 0,0 -0.34,0.75 -0.58,-0.08 -0.49,-0.67 -0.99,-0.01 0.08,-0.36 -0.74,1.13 -0.73,0.08 -1.92,-0.52 -0.52,-1.22 0,0 0.28,-0.62 -1.02,-1.15 -0.31,-1.06 -1.24,-1.15 0,-0.62 -0.75,-0.02 -0.26,0.68 0.38,0.42 -0.79,0.26 -0.69,-0.73 -0.25,0.11 -0.07,-1.16 -2.16,-0.6 z","大阪府":"m 232.13993,283.27889 0.37,-0.8 -0.64,-0.14 -0.03,-0.81 0.3,-0.51 0.74,-0.43 -0.46,-0.23 0,0 0.54,-1.21 -0.15,-1.43 -0.74,-1.24 0.47,-2.04 -0.43,-0.25 0.91,-0.51 -0.96,-0.14 -1.4,-0.81 0.24,-0.36 -0.08,-0.97 -0.4,-0.24 0.29,-0.31 0.43,0.05 0,0 0.19,0.74 2.16,0.6 0.07,1.16 0.25,-0.11 0.69,0.73 0.79,-0.26 -0.38,-0.42 0.26,-0.68 0.75,0.02 0,0.61 1.24,1.15 0.3,1.06 1.03,1.16 -0.29,0.62 0,0 -0.35,-0.06 -0.15,1.36 -0.51,0.44 -0.51,2.37 0.38,0.08 0.21,0.45 -0.57,0.9 0.53,1.26 0.08,1.16 -0.19,1.1 -0.61,0.37 0,0 -1.29,0.18 -1.2,0.8 -1.62,-0.14 -2.06,0.74 -1.63,0.09 -1.23,0.79 -1.04,0.18 -0.43,-0.04 -0.13,-0.88 -0.27,-0.09 0,0 2.57,-0.85 1.84,-1.68 0.97,-1.49 1.15,-1.04 z","兵庫県":"m 213.21993,277.54889 -1.09,0.9 -1.21,-0.22 0,0 -0.54,-1.37 -1.08,-0.96 -0.18,-0.47 0.7,-1.31 -0.68,-0.85 0.35,-0.32 0.15,-0.91 -0.2,-0.59 0.92,-0.54 0.06,-0.93 0.59,-0.25 0.24,-1.1 0.24,-0.26 0.67,0.07 0.08,-0.78 -0.63,-0.66 0.44,-0.8 0,0 0.58,0.26 1.64,-1.15 -0.26,-1.16 0.15,-0.43 -0.73,-0.96 0.09,-1.08 -0.73,-0.34 -0.49,-1.88 0.12,-1.02 -0.38,-0.77 -0.69,-0.52 0,0 2.13,-0.66 1.22,-0.74 1.2,0.31 0.42,0.47 0.82,-0.67 1.38,0.2 1.28,-0.29 0.45,0.33 0.98,-0.06 0,0 0.02,2.02 0.86,0.8 0.21,0.61 0.72,0.18 1.33,-0.66 0.32,0.54 0,2.63 -0.91,0.52 -1.14,-0.55 -0.37,1 0.02,1.27 1.49,0.61 1.32,1.13 0.76,-0.46 1.02,0.02 0.02,0.78 0.86,0.82 -0.25,0.55 0.55,0.24 0.43,-0.36 0.81,0.04 0.22,0.06 0.04,0.73 0.85,-0.18 0.97,0.49 0.29,1.26 -0.38,0.21 -0.17,0.54 0,0 -0.43,-0.05 -0.29,0.31 0.4,0.24 0.08,0.97 -0.24,0.36 1.4,0.81 0.96,0.14 -0.91,0.51 0.43,0.25 -0.47,2.04 0.74,1.24 0.15,1.43 -0.54,1.21 0,0 -0.44,-0.33 0.14,-0.47 -0.25,-0.52 -0.92,0.32 -0.42,-0.6 -0.97,-0.13 -1.98,0.94 -0.1,0.68 -2.58,0.64 -4.27,-1.72 -1.67,-1.65 -5.72,0.05 z m 9.4,11.08 0.22,0.77 -2.06,0.84 -0.98,0.82 -1.34,0.19 -0.01,-0.45 -0.59,-0.31 0.06,-0.5 -0.43,-0.16 -0.54,-1.01 0.67,-0.96 0.38,0.24 0.47,-0.24 1.33,-2.82 0.4,-0.46 0.41,0.01 0.95,-1.5 0.95,-0.43 0.77,-1.12 0.55,-0.29 0.44,0.83 -0.6,0.72 -0.15,0.77 -1.78,2.33 -0.01,1.54 0.89,1.19 z","奈良県":"m 244.43993,278.17889 0.8,1.57 -0.38,0.52 0.05,0.59 -0.43,1.01 0.26,0.41 1.03,0.5 0.82,-0.27 0.47,1.01 0.65,-0.27 0.29,0.96 -0.39,0.95 -2.18,0.32 -0.5,0.95 1.15,1.85 -0.66,0.36 0.69,1.16 -0.72,1.36 0.37,0.68 -0.13,1.75 -0.24,0.27 0.14,1.33 -1.62,-0.25 -0.82,1.11 -1.21,0.39 -1.1,1.72 0,0 -2.01,0.34 -0.66,-0.41 -0.66,-0.01 -1.15,0.68 -0.22,-0.57 -0.37,-0.13 0.71,-1.83 -0.28,-0.51 -0.58,-0.21 0.06,-0.52 -1.14,-0.96 0.12,-0.54 1.5,-1.45 0.38,-0.58 -0.01,-0.71 0.54,-0.27 0.81,0.37 0.39,-0.6 -0.21,-0.65 -0.89,-0.5 -0.2,-1.72 -0.4,-0.68 0,0 0.61,-0.37 0.19,-1.1 -0.08,-1.17 -0.53,-1.25 0.57,-0.9 -0.21,-0.45 -0.38,-0.07 0.51,-2.37 0.51,-0.44 0.16,-1.36 0.35,0.06 0,0 0.52,1.22 1.92,0.52 0.73,-0.08 0.74,-1.13 -0.08,0.36 0.99,0.01 0.49,0.67 0.58,0.08 z","和歌山県":"m 240.04993,307.16889 -0.54,0.38 -0.32,0.69 0.09,0.71 -0.48,0.08 -0.25,-0.35 0.32,-0.75 -0.79,0.11 -1.88,-0.75 -2.35,-0.38 -2.02,-1.21 -0.41,-0.74 0.15,-0.79 -1.27,-0.63 0.98,-0.53 0.25,-0.57 -1.44,-1.22 -2.62,-1.21 -0.68,-1.41 -0.77,-0.38 -1.11,0.32 0.21,-2.33 1.57,-0.64 0.49,-0.63 -0.73,-0.76 -1.12,-0.25 0.61,-0.64 0.3,-0.83 0.87,0.07 0.3,-0.35 -0.13,-0.75 -0.75,-0.2 -0.43,-1.22 -1,-1.08 0.13,-0.48 0.36,-0.14 0,0 0.27,0.09 0.13,0.88 0.43,0.04 1.04,-0.18 1.23,-0.79 1.63,-0.09 2.06,-0.74 1.62,0.14 1.2,-0.8 1.29,-0.18 0,0 0.4,0.68 0.2,1.72 0.89,0.5 0.21,0.66 -0.39,0.6 -0.81,-0.37 -0.55,0.27 0.01,0.71 -0.38,0.57 -1.49,1.45 -0.13,0.54 1.14,0.96 -0.06,0.53 0.58,0.21 0.28,0.51 -0.71,1.83 0.38,0.13 0.21,0.57 1.15,-0.68 0.66,0.01 0.66,0.41 2.01,-0.34 0,0 -0.07,1.92 1.7,1.94 1.29,0.27 0,0 -0.33,0.45 -0.15,1.15 -0.96,0.26 -0.23,0.85 0.72,0.28 -0.07,0.35 -2.08,1.46 -0.52,0.09 z","鳥取県":"m 190.80993,260.73889 1.46,0.29 0.47,-0.16 0.47,-0.86 0.98,-0.5 1.8,-0.38 1.44,0.58 1.8,0.17 3.37,-0.23 0.67,-0.37 1.4,0.17 1.85,-0.2 2.78,-0.74 0.56,-0.77 0.76,-0.05 0.13,-0.39 0.61,-0.13 0,0 0.69,0.52 0.38,0.77 -0.12,1.02 0.49,1.88 0.73,0.34 -0.09,1.08 0.73,0.96 -0.15,0.43 0.26,1.16 -1.64,1.15 -0.58,-0.26 0,0 -0.3,-0.23 -1.39,1.16 -0.69,0.13 -0.54,-0.27 -1.48,0.92 -0.51,-0.63 0.19,-0.71 -0.49,-0.31 0.12,-0.61 -0.22,-0.42 -0.69,-0.59 -0.94,0.17 -0.79,-0.21 -0.19,-0.17 0.15,-0.89 -1.5,0.43 -0.03,0.48 -1.16,0.49 -0.2,0.54 -0.66,0.5 -0.52,-0.91 -1.07,-0.74 -1.27,-0.01 -1.7,-0.63 -0.78,2.43 -0.96,0.25 0.21,0.48 -0.21,0.5 -1.21,0.49 -0.78,-0.33 -0.27,0.38 0.33,1.19 -1.81,0.63 -0.38,-0.22 -0.24,0.84 -0.36,0.25 0,0 -0.42,-0.5 -2.1,0.32 0,-0.26 0,0 0.17,-1.54 0.89,-0.7 -0.23,-0.69 -0.61,-0.13 -0.02,-0.29 3.1,-1.38 -0.27,-1.63 0.42,-0.62 0.16,-2.44 z","島根県":"m 170.75993,270.55889 0.28,-0.79 1.23,-0.93 0.08,-0.67 0.5,-0.67 2.51,-1.8 1.42,-0.54 0.56,-0.51 0.41,-0.78 0.13,-1.61 -0.96,-0.39 0.1,-0.37 1.12,-0.46 0.5,0.3 0.85,-0.17 0.11,-0.21 -0.62,-0.35 1.44,-0.3 0.24,-0.32 2.13,-0.51 1,0.04 -0.07,-0.65 1.17,0.12 0.41,-0.96 0.93,-0.64 0.91,1.06 1.08,-0.17 0.41,-0.33 2.16,0.32 -1.21,0.3 -0.41,0.51 0.49,0.99 1.14,0.68 0,0 -0.16,2.44 -0.42,0.62 0.27,1.63 -3.1,1.38 0.02,0.29 0.61,0.13 0.23,0.69 -0.89,0.7 -0.17,1.54 0,0 -0.58,-0.22 -1.42,0.42 -0.98,-0.79 -0.79,0.62 -1.15,-0.7 -0.4,0.07 -2.4,3.33 -1.19,0.25 -0.85,1 0.38,0.47 0.69,0.21 0.01,0.87 -1.76,0.14 -1.47,1.06 -1.63,-0.13 -0.25,-0.41 -0.41,0.14 0.07,0.25 -0.51,0.43 -0.52,-0.42 -1.24,0.13 -0.21,0.44 -0.4,-0.48 -0.79,-0.11 -0.31,1.14 -1.45,0.86 -0.3,0.48 0.55,0.34 -0.7,1.03 -0.21,1.78 -0.63,0.68 -0.6,0.18 -0.3,0.64 0.49,0.63 0,0 -0.81,0.45 -0.48,0.71 -0.15,0.31 0.43,0.89 -1.12,1.58 -0.69,-0.63 -0.94,0.7 -1.05,0.1 -0.87,-0.86 -0.17,-0.77 0.55,-1.54 -1.87,0.04 -0.61,-1.65 0.66,-0.64 0.02,-0.82 0.43,-0.16 -0.83,-2.54 0,0 1.15,0.03 1.51,-0.45 1.33,-1.52 1.13,-0.82 0.23,-0.66 0.63,-0.2 1.16,-1.24 0.75,-1.24 2.86,-2.38 1.58,-0.63 z m 18.1,-27.33 -0.39,-0.5 -0.48,-0.07 0.17,-0.81 -0.3,-0.17 0.08,-0.87 0.87,-0.99 1.08,-0.31 0.79,0.33 1.29,1.46 -0.3,1.5 -0.45,0.19 -0.1,-0.56 -0.14,0.45 -0.58,0.09 0.6,0.14 0.11,0.56 -0.26,0.07 -1.79,0.05 0.14,-0.43 -0.34,-0.13 z m -46.02,-33.19 0.32,-0.19 0.21,0.22 -0.22,0.32 0.1,0.97 -0.76,0.88 -1.29,-0.54 -0.34,-0.96 0.61,-0.41 1.37,-0.29 z m 43.06,34.31 0.27,0.09 -0.09,0.33 -0.93,0.46 0.33,0.5 -0.22,0.63 -0.44,-0.06 -0.37,-0.71 -0.35,-0.03 -0.19,0.23 0.43,1.12 -1.03,-0.64 0.63,-1.24 0.71,-0.05 -0.02,-0.46 0.68,0.17 0.59,-0.34 z m 1.14,1.38 -1.32,1.26 0.22,-0.83 -0.31,-0.8 0.26,-0.18 0.26,0.3 0.07,-0.5 0.37,-0.08 0.39,0.22 0.06,0.61 z m -2.59,1.29 1.35,0.53 -0.14,0.35 -1.18,-0.16 -0.03,-0.72 z","岡山県":"m 204.66993,282.20889 -1.41,1.09 -0.47,1.72 -1.96,-0.54 -0.52,0.34 -1.84,-0.34 -0.62,-0.78 -1.6,0.29 -0.27,0.31 0.24,0.22 -2.22,0.76 -0.69,-0.84 0,0 -0.12,-1.74 -1.21,-1.65 0.01,-1.38 -0.41,-1.9 0.29,-1.12 -1.6,-2 0.01,-1.6 0.46,-1.21 -1.01,-1.22 0,0 0.36,-0.25 0.24,-0.84 0.38,0.22 1.81,-0.63 -0.33,-1.19 0.27,-0.38 0.78,0.33 1.21,-0.49 0.21,-0.5 -0.21,-0.48 0.96,-0.25 0.78,-2.43 1.7,0.63 1.27,0.01 1.07,0.74 0.52,0.91 0.66,-0.5 0.2,-0.54 1.16,-0.49 0.03,-0.48 1.5,-0.43 -0.15,0.89 0.19,0.17 0.79,0.21 0.94,-0.17 0.69,0.59 0.22,0.42 -0.12,0.61 0.49,0.31 -0.19,0.71 0.51,0.63 1.48,-0.92 0.54,0.27 0.69,-0.13 1.39,-1.16 0.3,0.23 0,0 -0.44,0.8 0.63,0.66 -0.08,0.78 -0.67,-0.07 -0.24,0.26 -0.24,1.1 -0.59,0.25 -0.06,0.93 -0.92,0.54 0.2,0.59 -0.15,0.91 -0.35,0.32 0.68,0.85 -0.7,1.31 0.18,0.47 1.08,0.96 0.54,1.37 0,0 -0.5,0.33 -0.2,-0.28 -0.66,-0.01 -1.76,1.98 -0.37,0.89 -0.98,0.59 -1.28,0.06 -0.52,0.38 z m 5.26,2.84 -0.37,0.06 0.68,-0.71 -0.86,0.2 -0.67,1.29 -0.23,-0.59 0.37,-0.49 -0.11,-0.24 -0.5,-0.29 -1.17,0.5 -0.21,-0.25 0.45,-0.86 3.68,-1.35 -0.12,0.47 0.3,0.34 -0.4,2.25 -0.4,-0.52 -0.44,0.19 z","広島県":"m 177.17993,290.93889 -0.78,-0.7 -1.45,1.75 0.31,0.9 0.76,-0.2 0.32,0.31 -0.15,0.21 -0.7,0.53 -0.28,-0.28 -1.54,0.26 -0.18,-0.59 1.14,-0.63 -0.25,-0.46 0.14,-0.63 0.53,-0.44 0.08,-0.97 -0.71,-1.73 0.15,-0.97 -1.31,-0.65 -2.28,1.04 -0.02,0.37 -1.73,1.61 -0.21,0.51 0.27,0.15 0,0 -0.33,0.19 -1.28,-0.31 -0.5,-1.46 0.08,-0.63 -0.92,-0.78 -0.24,-1.36 0.17,-0.81 -0.3,-0.68 0,0 -0.49,-0.63 0.3,-0.64 0.6,-0.18 0.63,-0.68 0.21,-1.78 0.7,-1.03 -0.55,-0.34 0.3,-0.48 1.45,-0.86 0.31,-1.14 0.79,0.11 0.4,0.48 0.21,-0.44 1.24,-0.13 0.52,0.42 0.51,-0.43 -0.07,-0.25 0.41,-0.14 0.25,0.41 1.63,0.13 1.47,-1.06 1.76,-0.14 -0.01,-0.87 -0.69,-0.21 -0.38,-0.47 0.85,-1 1.19,-0.25 2.4,-3.33 0.4,-0.07 1.15,0.7 0.79,-0.62 0.98,0.79 1.42,-0.42 0.58,0.22 0,0 0,0.26 2.1,-0.32 0.42,0.5 0,0 1.01,1.22 -0.46,1.21 -0.01,1.6 1.6,2 -0.29,1.12 0.41,1.9 -0.01,1.38 1.21,1.65 0.12,1.74 0,0 -0.45,1.24 -0.88,0.09 -0.04,0.9 -0.33,0.31 -2.4,-0.51 -0.04,-0.21 0.57,-0.19 -0.04,-0.6 -0.56,-0.21 0.07,0.43 -0.66,0.3 -1.65,0.67 -0.74,-0.09 -0.23,0.98 -1.26,0.39 -1.28,-0.21 -1.15,0.26 -0.35,0.57 -0.55,0.26 -0.25,-0.56 -0.71,0.08 -0.26,0.86 -0.45,-0.15 -0.04,0.98 -1.16,0.08 -1.31,0.85 z","山口県":"m 154.99993,295.15889 -0.59,-0.41 -0.35,0.88 -0.74,0.35 -0.29,-0.2 0.15,-0.59 -0.44,-0.14 -0.77,1.46 -1.72,1.03 -2.18,-0.78 0.08,-0.79 -2.26,-1.28 -0.69,0.38 -0.32,0.88 -1.84,1.78 -0.19,-0.59 0.46,-0.87 -0.03,-1.68 -1.06,-1.52 0.12,-0.61 0.75,-0.13 0.55,-1.11 -0.24,-1.21 -1.07,-1.17 0.3,-0.16 0.38,-1.37 2.64,-0.41 -0.3,-0.48 -1.22,-0.38 0.28,-0.82 0.92,0.74 1.08,-0.34 0.52,0.15 1.09,1.11 2.96,-0.26 0.62,-0.83 1.02,0.03 1.44,-1.68 -0.27,-0.66 0.35,-0.56 0.7,0.14 0.7,-0.71 0.34,-0.42 0.03,-0.86 0.46,-0.11 0.38,-0.88 0.25,-0.23 0.97,0.29 0.47,-0.49 0,0 0.83,2.54 -0.43,0.16 -0.02,0.82 -0.66,0.64 0.61,1.65 1.87,-0.04 -0.55,1.54 0.17,0.77 0.87,0.86 1.05,-0.1 0.94,-0.7 0.69,0.63 1.12,-1.58 -0.43,-0.89 0.15,-0.31 0.48,-0.71 0.81,-0.45 0,0 0.3,0.68 -0.17,0.81 0.24,1.36 0.92,0.78 -0.08,0.63 0.5,1.46 1.28,0.31 0.33,-0.19 0,0 0.24,0.49 -0.29,0.52 0.37,0.47 -0.98,0.91 0.24,2.96 -0.57,0.96 -1.09,0.12 0.01,1.62 0.58,0.68 -0.33,0.63 -0.49,-1.07 -1.43,-0.73 -0.37,0.17 -3.61,-2.76 -0.47,0.6 -0.03,0.55 -0.91,-0.2 1.12,-1.18 -1.25,-0.71 -0.52,-0.08 -1.82,0.55 -2.1,0.96 -0.56,-0.62 z m 15.14,3.62 -0.9,-0.14 -0.52,0.46 -0.58,-0.87 -0.06,-0.79 1.18,-0.95 1.36,1.13 0.98,0.06 1.26,-0.85 1.1,0.06 -1.26,0.96 -0.71,-0.01 -0.19,0.31 0.19,0.83 -0.87,0.1 -0.1,-0.82 -0.44,-0.1 -0.54,0.09 0.1,0.53 z","徳島県":"m 218.38993,299.89889 -2.09,0.87 -0.89,0.77 -0.18,0.51 -1.25,0.91 -1.19,0.7 -0.92,0.19 -0.64,1.79 -0.89,-0.04 -0.21,0.47 0.26,0.14 -0.3,0.18 0,0 -2.11,-0.22 -0.78,-1.19 -0.1,-0.47 0.47,-0.54 -0.23,-0.8 -1.97,-0.05 -0.1,-2 -0.51,-1.26 -0.7,0.17 -0.25,-0.46 -0.39,0.13 -0.42,0.81 -0.61,0.2 -0.79,-0.32 -0.65,-0.9 -1.81,0.17 -1.34,-0.52 -0.37,-0.54 0,0 0.56,-0.9 0,-1.04 -0.27,-0.49 0.29,-0.68 0,0 0.62,-0.22 0.14,-0.51 1,-0.84 0.58,0.19 0.28,-0.5 0.76,-0.29 1.38,-0.25 0.86,0.97 0.47,0 1.17,-0.91 1.24,-0.14 0.32,-0.34 -0.06,-0.42 0.74,-0.58 1.7,-0.18 1.63,0.26 0.28,-0.3 1.09,0.58 0.42,-0.22 0.16,-0.96 0,0 2.81,-0.79 0,0.94 0.75,0.49 -0.72,2.96 0.09,1.1 0.48,0.53 0.36,-0.56 0.59,1.07 0.63,0.36 -0.52,0.39 0.7,0.19 -0.14,0.46 -1.29,0.94 -0.09,0.33 0.27,0.21 1.98,0.04 0.14,0.21 -0.44,0.2 z","香川県":"m 199.67993,288.81889 2.14,-1.22 0.18,-0.96 2.08,0.7 1.61,0.07 1.07,-1.2 0.53,0.38 -0.19,0.96 0.18,0.37 0.36,0.06 0.13,-0.4 0.45,-0.09 1.11,0.23 -0.01,0.41 -0.39,0.31 0.19,0.48 1.13,0.26 0.82,0.63 0.39,-0.06 1.37,1.05 0,0 -0.16,0.96 -0.42,0.22 -1.09,-0.58 -0.28,0.3 -1.63,-0.26 -1.7,0.18 -0.74,0.58 0.06,0.42 -0.32,0.34 -1.24,0.14 -1.17,0.91 -0.47,0 -0.86,-0.97 -1.38,0.25 -0.76,0.29 -0.28,0.5 -0.58,-0.19 -1,0.84 -0.14,0.51 -0.62,0.22 0,0 -1.88,-0.74 0.69,-0.5 0.33,-3.08 -1.51,-1.21 0.07,-0.33 0.31,-0.09 1.59,0.8 0.55,-0.17 1.48,-1.32 z","愛媛県":"m 174.06993,312.76889 0.23,-0.43 0.35,-0.26 0.35,0.04 0.02,-0.2 -0.29,-0.13 -0.38,-0.16 -0.47,0.16 -0.28,0.23 -0.44,-0.25 -0.2,0.38 -0.4,-0.13 -0.14,-0.23 -0.46,0 0.13,-0.45 0.17,-0.13 0.14,-0.1 0.31,-0.12 -0.03,-0.17 -0.04,-0.25 -0.3,0.03 -0.22,-0.37 0.35,-0.29 -0.07,-0.36 -0.27,-0.07 0.35,-0.32 0.16,-0.04 0.22,-0.27 0.09,-0.46 -0.23,0.13 -0.4,-0.05 0.17,-0.41 -0.51,0.1 -0.33,-0.36 -0.23,0.06 -0.35,0.29 -0.86,0.6 -0.52,0.14 -0.33,0.37 -1.1,0.33 -0.57,0.53 -0.16,0.31 -0.31,0.28 -0.51,0.06 -0.03,-0.24 0.35,-0.22 0.01,-0.17 -0.51,0.02 -0.85,0.71 -0.51,0.31 -0.25,0.01 2.15,-1.81 0.51,-0.3 0.66,-0.36 0.57,0.08 0.31,-0.33 0.31,-0.14 0.46,-0.04 0.24,-0.14 0.1,-0.18 1.16,-0.52 0.86,-0.64 0.75,-0.4 0.21,-0.5 0.83,-0.99 0.63,-0.46 1.55,-0.56 1.22,-0.91 0.21,-0.24 0.37,-0.98 0.45,-0.4 -0.23,-0.72 -0.01,-0.99 0.2,-1.04 0.24,-0.66 0.43,0.17 0.43,-0.29 0.34,-1.22 0.07,-0.62 1.77,-1.67 1.11,-0.17 -0.06,-0.45 0.26,-0.17 -0.15,-0.56 0.36,-0.6 0.75,0.87 0.98,1.41 0.72,1.48 0.38,0.6 0.13,0.43 0.5,0.36 0.95,-0.32 1.38,-0.34 0.37,-0.1 -0.12,-0.46 1.2,-0.2 0.24,-0.26 0.38,0.05 0.37,0.33 0.7,-0.3 0.68,0.1 0.48,0.1 0.73,0.33 0.5,-0.07 0.69,-0.5 0.2,-0.34 0.14,-0.44 0.16,-0.08 0.4,-0.27 0,0 0.33,0.27 0.95,0.13 0.61,0.34 0,0 -0.29,0.68 0.27,0.49 0,1.04 -0.22,0.61 -0.34,0.29 0,0 -0.41,0.01 -0.65,-0.01 -0.47,0.33 -0.51,-0.34 -0.21,0.04 -0.56,0.77 -0.21,0.27 -0.2,0.16 -2.07,0.07 -0.8,-0.13 -1.47,0.02 -0.2,0.17 -0.22,0.73 -0.18,0.11 -0.52,0.19 -0.34,-0.34 -0.2,0.02 -0.26,0.69 -0.39,0.79 -0.4,0.4 -0.35,0.5 -0.06,0.55 -0.22,0.28 -0.61,0.1 -0.18,0.65 -0.25,0.73 -0.19,0.46 0.29,0.29 0.04,0.52 -0.36,0.27 -0.57,0.88 -0.01,0.27 -1.2,0.34 -0.21,-0.13 -0.66,0.08 -1.3,-0.21 -0.41,0.11 -0.32,0.3 0.35,0.32 0.15,0.94 0.15,0.2 0.2,0 0.23,0.72 0.45,0.14 0.27,0.36 0.04,0.57 -0.08,0.22 -0.8,0.46 -1.21,0.42 -0.31,0.52 -0.18,1.14 -0.43,0.03 -0.17,0.15 -0.14,0.47 -0.71,0.9 -0.19,0.07 -0.95,-0.92 -0.11,-0.27 -0.2,0.07 -0.14,0.29 0.29,0.62 -0.03,0.26 0.47,0.51 0.21,0.05 0.09,0.3 -0.2,0.92 0.3,0.31 0.21,0.94 -0.01,1.33 -0.41,0.1 -0.05,0.38 0,0 -0.32,-0.12 -0.94,0.35 -0.14,-0.27 -0.25,-0.34 -0.09,-0.18 -0.46,0.16 -0.19,0.09 -0.26,0.06 -0.02,0.29 0.02,0.13 -0.19,0.26 -0.35,-0.03 -0.27,0.01 -0.25,-0.04 0.08,-0.37 -0.32,-0.38 0.1,-0.12 0.36,-0.04 0.35,-0.26 -0.63,-0.34 0.28,-0.23 0.24,0.14 0.15,0.04 0.14,-0.1 -0.21,-0.39 0.1,-0.26 -0.3,-0.14 -0.12,-0.04 -0.01,-0.83 -0.28,-0.04 -0.35,0.33 -0.42,-0.24 -0.38,0.17 -0.13,0.08 -0.09,0.21 -0.05,0.29 -0.36,-0.18 0.33,-0.4 0.02,-0.38 0.15,-0.35 0.22,-0.05 0.2,0.11 0.14,0.34 0.33,-0.06 0.57,-0.22 0.13,-0.27 -0.3,-0.12 0.21,-0.39 0.38,-0.6 -0.02,-0.33 -0.39,-0.09 -0.15,0.01 -0.22,0.08 -0.15,0.13 -0.22,-0.14 0.05,-0.25 -0.36,-0.17 0.15,-0.33 0.29,-0.35 -0.52,-0.56 0.51,0.2 0.69,0.34 0.29,0.33 0.35,0.02 -0.08,-0.37 -0.2,-0.41 0.31,-0.27 0.56,0.04 0.23,-0.03 0.09,-0.16 -0.14,-0.34 -0.28,0.04 -0.38,-0.34 0.39,-0.21 0.04,-0.31 -0.8,0.05 -0.49,-0.19 z","高知県":"m 186.50993,317.65889 -0.24,1.03 -1.01,-0.35 -0.6,0.44 -0.44,1.59 0.34,1.66 -1.14,0.48 -0.02,1.1 1.03,0.63 0.33,1.48 -0.31,0.05 -1.68,-1.5 -0.77,-0.11 -0.35,0 -1.21,1.04 -0.59,-0.36 -0.28,0.2 -0.91,-1.06 -1.59,0.88 -0.09,-0.84 0.68,-1.01 -0.05,-0.36 1.16,-1.26 -0.24,-0.38 -0.83,0.07 0.05,-0.38 0.41,-0.1 0.01,-1.33 -0.51,-1.25 0.2,-0.92 -0.76,-0.86 -0.27,-0.88 0.34,-0.37 1.05,1.18 0.19,-0.07 0.85,-1.38 0.6,-0.17 0.49,-1.66 1.21,-0.42 0.89,-0.67 -0.04,-0.57 -0.71,-0.51 -1.08,-2.18 0.73,-0.41 2.17,0.26 1.2,-0.34 0.94,-1.42 -0.32,-0.8 0.62,-1.84 0.83,-0.38 0.06,-0.55 0.75,-0.9 0.65,-1.48 0.54,0.33 0.52,-0.19 0.59,-1.01 4.34,0.04 0.97,-1.2 0.71,0.3 0.47,-0.33 1.06,0 0,0 0.37,0.54 1.34,0.52 1.81,-0.17 0.65,0.9 0.79,0.32 0.61,-0.2 0.42,-0.81 0.39,-0.13 0.25,0.46 0.7,-0.17 0.51,1.26 0.1,2 1.97,0.05 0.23,0.8 -0.47,0.54 0.1,0.47 0.78,1.19 2.11,0.22 0,0 -1.88,3.58 -0.65,3.57 -0.74,-1.21 -0.61,0 -0.12,-0.73 -0.98,-1 -0.43,-1.03 -1.41,-0.68 -0.51,-1.08 -3.23,-0.6 -0.45,-0.55 -3.15,0.5 -0.25,0.47 -2.33,1.17 0.02,0.64 -2.19,0.41 -0.55,1.07 -0.25,-0.58 -0.92,0.3 0.08,0.62 -0.27,0.28 0.21,0.44 -0.34,0.8 0.34,-0.09 0.07,0.53 -0.33,0.19 0.19,0.56 -0.9,0.94 0.25,0.73 -0.24,0.15 -0.07,-0.4 -0.44,0.03 -1.52,2.22 z","福岡県":"m 133.13993,303.07889 1.24,-1.35 0.14,-0.6 -0.12,-0.36 -0.33,0.01 -0.06,-0.68 0.56,-0.05 0.25,-0.81 0.85,-0.52 -0.08,-0.39 0.78,-0.03 0.25,0.3 1.04,-0.11 0.68,-0.4 0.71,-0.94 1.1,0.45 0.45,-0.34 1.79,0.39 0.43,0.58 0.74,-0.28 0.32,-0.77 1.16,-0.76 0.4,0.31 -0.72,1.35 0.17,0.96 -0.79,0.7 0.22,0.46 0.66,-0.13 0.55,2.53 1.4,2.1 0.56,-0.28 1.08,0.76 0,0 -0.15,0.37 0.3,0.8 -0.39,0.52 0.13,0.46 -1.91,0.11 -0.97,-0.27 -0.93,0.23 -1.61,1.38 -0.3,1.65 -0.49,0.13 -0.47,0.69 0.3,0.16 0.29,0.95 -0.14,0.64 -0.52,0.26 -0.12,0.38 0.36,0.19 -0.03,0.62 0.84,0.73 -0.48,1.38 -0.35,0.25 0,0 -1.53,-0.52 -0.67,-0.61 -0.81,0.04 -0.16,-0.4 -0.53,1.44 -1.5,-0.17 -1.62,1.49 0.18,1.07 -2.14,-0.08 0,0 0.48,-1.1 -0.32,-0.8 -0.74,-0.78 0.03,-0.41 -0.37,-0.19 0,0 0.17,-1.23 0.59,-1.04 1.85,-1.42 0.51,-0.86 0.51,0.03 0.02,-2.25 -0.41,-0.21 -0.74,0.25 -0.99,0.95 -0.62,-0.71 -0.77,-0.17 -1.7,-1.07 -0.48,0.22 -0.86,-0.24 -0.69,0.32 -2.63,-0.08 0,0 0.15,-0.68 1.61,-0.32 0.54,-0.64 0.19,-0.55 -0.42,0.3 -0.15,-0.45 -0.27,-0.16 -0.45,0.24 -0.22,-0.4 1.19,-0.35 0.29,-0.38 -0.12,-0.38 0.85,-0.3 0.15,-0.61 0.59,0.4 -0.25,0.37 0.18,0.42 0.82,0.14 0.11,0.7 0.48,-0.08 0.16,-0.34 0.66,0.07 1.04,-0.49 0.12,-0.84 0.57,-0.23 -0.08,-0.6 -0.59,-0.04 z","佐賀県":"m 121.38993,311.53889 0.67,0.96 0.16,-0.92 -0.19,-0.19 0.67,-1.39 -1.75,-1.34 0.48,-0.15 -0.26,-0.34 0.27,-0.32 0.39,0.14 0.35,0.8 0.28,-0.22 -0.56,-1.18 -0.03,-0.32 0.54,-0.03 -0.2,-0.88 0.64,0.48 0.32,-0.04 0.02,-0.27 0.68,-0.03 0.03,0.34 0.74,0.63 -0.63,0.74 0.61,0.54 1.14,0.19 0.28,-0.16 -0.05,-0.33 0,0 2.63,0.08 0.69,-0.32 0.86,0.24 0.47,-0.21 1.7,1.07 0.77,0.17 0.62,0.71 0.99,-0.95 0.74,-0.25 0.41,0.21 -0.02,2.25 -0.51,-0.03 -0.51,0.86 -1.85,1.42 -0.59,1.04 -0.17,1.23 0,0 -1.31,-0.01 -0.2,-0.52 -0.88,-0.58 -0.19,0.66 -1.79,1.44 1.78,3.06 0.04,0.41 -0.42,0.03 0,0 -2.8,-0.68 -1.55,-1.65 -1.15,-0.77 0.05,-0.36 0.52,-0.1 0.1,-0.42 -0.36,-0.87 -1.02,0.1 -1.38,-0.58 -0.03,-1.26 -1.05,-1.38 0.59,-0.99 0,0 0.22,0.24 z m -1.61,-8.98 -0.61,-0.03 -0.39,-1.1 -0.37,0.5 -0.21,-0.74 0.34,-0.5 -0.19,-0.39 1.06,-1.34 1.37,0.5 -0.26,0.85 0.52,0.45 -0.57,0.29 0.78,0.27 -0.17,0.54 -1.09,0.05 -0.21,0.65 z m 0.24,6.65 0.37,-1 0.78,0.95 -0.61,-0.06 -0.08,0.42 -0.48,0.23 -0.3,-0.3 0.32,-0.24 z","長崎県":"m 130.35993,322.23889 0.95,-0.14 0.49,0.36 0.88,1.71 0,1.1 -0.61,0.8 0.23,0.31 -0.21,0.49 -1.61,0.6 -0.66,0.85 -1.27,0.47 0.03,-0.68 -0.8,-0.49 0.08,-0.87 1.41,-1.12 0.06,-0.61 -0.47,-0.25 0.19,-0.42 -0.26,-0.29 -1.86,-0.03 -1.08,0.71 -1.53,-0.09 -0.19,0.99 -0.94,1.49 -0.96,0.57 -0.84,1.1 -1.31,0.48 0.24,-0.54 0.59,-0.24 1.01,-3.05 -1.29,-1.53 0.19,-0.45 -0.56,-0.09 -0.18,0.41 -0.9,-0.87 -0.6,-1.76 -0.63,-0.82 -0.07,-0.57 0.46,-0.73 0.23,-1.58 0.97,-0.27 0.56,0.72 -0.15,1.17 0.39,0.09 0.25,-0.42 1.01,0.62 0.02,1.63 -0.38,-0.01 0.15,0.72 -0.32,0.66 0.59,0.06 0.59,0.76 0.97,-1.13 1.63,1.03 0.57,-0.25 -1.53,-1.8 0.39,-1.47 -0.38,-0.94 -1.4,-0.94 -1.56,0.12 -0.83,-0.39 -0.32,-2.01 -0.45,0.09 0.22,0.81 -0.88,0.59 -0.19,-0.72 0.64,-0.08 -0.23,-0.69 -0.82,-0.06 -0.34,-0.68 -0.73,-0.49 -0.55,0.01 0.13,-0.89 0.58,-0.42 -0.26,-1.42 0.4,-1.14 0.59,0.46 0.9,-0.88 0.29,0.27 -0.35,0.53 0.19,0.27 0.75,0.15 0.66,-0.46 0.34,0.32 0.33,-0.45 0.21,0.84 0,0 -0.59,0.99 1.05,1.38 0.03,1.26 1.38,0.58 1.02,-0.1 0.36,0.87 -0.1,0.42 -0.52,0.1 -0.05,0.36 1.15,0.77 1.55,1.65 2.8,0.68 0,0 -0.05,0.6 -0.68,0.34 -0.8,0.93 0.85,0.74 1.74,-0.7 z m -18.32,-34.3 0.35,-1.14 -0.56,0.71 -1.32,-0.05 -0.5,-0.3 0.52,-0.14 0.28,-0.44 0.13,-1.99 0.67,-1.35 0.41,-0.18 -0.02,-0.42 -0.78,-0.11 -0.03,-0.37 0.37,-0.44 0.3,-1.43 1.44,-0.07 0.39,-0.96 0.71,-0.35 0.65,0.29 0.31,0.61 -0.55,1.46 0.07,1.24 -0.76,1.21 -1.3,1.23 0.57,0.97 -0.26,1.12 0.49,0.06 0.11,0.29 -0.88,0.74 0.03,0.4 0.38,0.16 -0.67,0.63 -0.61,-0.13 -0.91,3.46 -1.37,1.09 -0.2,-0.45 -0.72,0.01 0.76,-5.44 0.48,0.3 -0.12,0.61 0.85,-0.28 0.02,-0.39 1.27,-0.16 z m -9.63,37.35 0.14,1.19 0.94,0.82 -0.08,0.33 -1.45,0.1 -0.22,-0.45 -0.74,0.25 -0.15,0.58 0.51,0.27 0.11,0.39 -0.43,0.44 -0.38,-0.13 -0.35,-0.67 -1.600004,0.39 -1.11,-0.51 0.27,-0.82 0.2,0.3 0.96,-0.41 -0.44,-0.67 -0.17,-1.9 0.33,-0.45 0.47,0.04 0.54,0.68 2.000004,-1.13 -0.01,0.47 0.66,0.89 z m 5.18,-7.19 -0.31,1.55 0.65,-0.04 0.87,-0.58 0.32,0.14 0.03,0.57 -1.71,1.49 0.08,1.28 -0.69,-0.06 -0.13,1.09 -0.32,-0.16 0.31,-1.54 -0.46,-1.31 -0.27,0.3 -0.6,-0.27 0.41,-0.77 0.7,0.02 -0.12,-1.21 1.19,-1.24 -0.16,-0.96 0.38,-0.99 0.16,1.34 -0.33,1.35 z m 8.27,-7.75 0.31,0.1 0.06,-0.34 -0.55,0.01 0.15,-0.38 0.63,-0.08 0.16,0.66 -0.19,0.26 0.32,0.31 -0.47,0.21 -0.03,0.42 -0.45,0.1 0.22,0.36 -1.35,2.28 -1.85,1.04 -0.41,-0.28 0.07,-0.54 0.38,0.44 0.44,-0.03 -0.28,-0.88 0.92,-0.52 -0.45,-0.59 0.77,-1.26 1.29,-1.3 0.31,0.01 z m -13.11,12.54 0.83,0.52 -0.43,1.36 -0.75,-0.49 -0.08,-1.28 0.43,-0.11 z m 2.94,-0.38 -0.53,-0.26 -0.4,-0.66 0.71,0.1 -0.37,-0.54 0.2,-0.33 0.9,0.82 -0.11,1.23 -0.4,-0.36 z m 2.64,-10.19 -0.02,0.42 0.32,0.14 -0.56,0.28 0.04,0.24 -1.14,-0.24 -0.06,-0.27 0.44,-0.38 0.58,-0.03 0.05,-0.32 0.35,0.16 z m -3.98,11.59 -0.16,-0.41 -0.35,-0.08 -0.02,-0.42 -0.82,-0.53 0.33,-0.36 0.57,0.16 0.26,0.74 0.37,-0.81 0.18,0.07 0.13,0.43 -0.44,0.54 0.2,0.29 -0.25,0.38 z m 9.2,-13.4 0.55,-1.66 0,2.09 -0.72,-0.1 0.17,-0.33 z m 3.33,-2.56 -0.45,0.29 -1.1,-0.06 1.17,-0.93 0.54,0.35 -0.16,0.35 z m -10.14,6.9 -0.23,0.13 -0.39,-0.31 0.32,-0.54 0.43,0.27 0.59,-0.18 -0.18,0.68 -0.54,-0.05 z","熊本県":"m 139.62993,340.21889 -1.25,-0.65 -0.26,-0.49 -0.57,-0.13 -0.4,-0.71 -0.54,0.76 -0.91,0.41 -0.84,-0.01 -0.6,0.55 -1.04,-0.16 -0.32,-0.62 -0.54,-0.26 0,0 0.18,-1.08 1.04,-1.13 1.25,-2.63 1.66,-1.67 -0.12,-0.96 -0.38,-0.03 -0.07,-0.45 0.67,0.03 0.13,-0.22 -0.9,-0.55 2.44,-2.42 -0.23,-0.2 -1.11,0.46 -2.62,0.1 0.01,-0.38 2.72,-1.83 -0.02,-1.52 0.23,-0.35 -0.85,-1.16 -0.77,-0.18 -0.13,-0.75 -1.46,-0.68 -0.32,-1.75 -0.57,-0.48 0,0 2.14,0.08 -0.18,-1.07 1.62,-1.49 1.5,0.17 0.53,-1.44 0.16,0.4 0.81,-0.04 0.67,0.61 1.53,0.52 0,0 -0.01,0.29 0.87,0.17 0.6,0.79 0.63,0.05 0.4,0.63 0.38,0.01 0.49,-0.63 0.18,-0.85 -0.83,-1.21 0.13,-0.74 1.02,-0.56 1.41,0.26 1.04,1.09 0.19,1.17 0.86,0.78 0.59,1.62 0.21,2.27 1.4,1.27 0,0 -1.26,0.16 -0.56,1 -0.03,0.9 -0.97,0.64 -0.2,0.93 -0.59,0 -0.36,0.54 -0.25,1.41 -0.46,0.34 -0.71,-0.21 -0.29,0.72 -0.4,0.17 -0.25,1.38 0.25,1.13 0.42,0.68 0.44,0.09 0.19,1.15 0.76,0.68 -0.63,1.03 -0.56,0.03 -0.2,0.59 1.15,1.34 0.17,0.91 -0.88,0.11 -1.11,-0.36 -0.7,1.19 -0.4,0.13 -0.85,-0.35 -1,0.71 -2.57,-0.05 z m -6.02,-9.78 0.47,-0.07 -0.23,1.28 -0.54,0.76 0.28,0.09 -0.56,0.85 -0.83,0.38 -1.19,-0.52 -0.9,0.08 -0.06,-0.38 -0.51,-0.17 -0.39,0.4 0.5,0.4 0.05,0.44 -0.43,0.99 -1.86,1.35 -0.23,0.86 -1.06,0.71 0.05,0.96 -0.47,0.17 -0.66,-1.1 0.25,-0.87 -0.73,-0.21 0.65,-1.42 -0.44,-0.58 -0.02,-0.72 1.19,-2.41 0.18,-1.13 1.39,-0.65 1.41,-0.15 0.24,0.28 -0.15,0.92 0.26,1.03 1.62,-0.81 0.6,-0.72 0.87,-0.27 0.57,0.37 0.68,-0.14 z m -5.17,7.12 -0.08,-0.71 0.58,-0.59 -0.22,0.96 0.66,1.7 -0.46,0.28 -0.47,1.24 -1.02,-0.82 0.08,-0.75 -0.34,-0.36 0.14,-0.87 1.13,-0.08 z m 5.67,-7.95 -0.53,0.27 -0.36,-0.16 -0.22,-0.87 0.96,-0.89 0.33,0.88 -0.32,0.42 0.14,0.35 z","大分県":"m 141.90993,316.82889 0.35,-0.25 0.48,-1.38 -0.84,-0.73 0.03,-0.62 -0.36,-0.19 0.12,-0.38 0.52,-0.26 0.14,-0.64 -0.29,-0.95 -0.3,-0.16 0.47,-0.69 0.49,-0.13 0.3,-1.65 1.61,-1.38 0.93,-0.23 0.97,0.27 1.91,-0.11 -0.13,-0.46 0.39,-0.52 -0.3,-0.8 0.15,-0.37 0,0 0.32,-0.43 1.78,0.91 2.57,0.12 0.09,-0.45 1,-0.9 0.49,-0.96 1.68,-0.5 1.6,0.81 1.25,1.67 0.27,1.08 -0.09,1.79 -0.32,0.15 -0.4,1.21 -1.37,-0.4 -0.18,0.29 0.5,0.65 -0.12,0.22 -0.91,0.1 -0.21,0.59 -0.73,-0.11 -0.24,-0.42 -0.71,0.15 -0.12,0.71 0.35,1.5 1.5,0.51 1.88,-0.81 1.34,0.96 2.96,-0.67 -1.36,2.03 -0.5,1.26 0.7,0.31 1.08,-0.49 0.32,0.28 -0.69,0.34 -0.4,0.68 0.99,0.29 0.3,0.03 0.29,-0.71 0.59,0.84 0.36,-0.17 -0.03,-0.51 0.29,-0.14 0.07,0.8 -0.5,0.36 -1.03,-0.11 -0.75,1.38 0.12,0.28 0.58,0.19 0.25,0.46 0.72,-0.26 0.45,0.37 1.64,0.07 0.07,0.26 -2.11,0.27 0.17,0.77 0.61,-0.02 -0.81,0.76 0.66,0.7 -1.43,1.02 -0.92,-0.47 -0.25,1.53 0,0 -0.56,-0.01 0.26,-1.56 -1.64,-0.62 -0.8,0.15 -0.15,0.74 -0.49,0.58 -2.23,-0.02 -0.52,0.44 -0.9,-0.3 -0.19,-0.29 0.18,-0.47 -0.83,-0.86 -2.02,0.7 -0.38,-0.01 -0.48,-0.58 0,0 -1.4,-1.27 -0.21,-2.27 -0.59,-1.62 -0.86,-0.78 -0.19,-1.17 -1.04,-1.09 -1.41,-0.26 -1.02,0.56 -0.13,0.74 0.83,1.21 -0.18,0.85 -0.49,0.63 -0.38,-0.01 -0.4,-0.63 -0.63,-0.05 -0.6,-0.79 -0.87,-0.17 0.02,-0.31 z","宮崎県":"m 154.90993,341.45889 -1,3.38 -0.15,1.45 0.83,1.17 -0.56,1.56 0.06,2.02 -0.79,0.46 -0.9,2.09 0.24,0.8 -0.55,0.34 0.19,0.96 -0.78,0.73 0.34,0.71 -0.51,0.03 -0.52,-0.46 -0.88,0.08 -0.68,-1.51 -1.05,-0.26 0,0 0.12,-0.72 0.62,-0.66 -0.19,-0.84 0.25,-0.62 -0.3,-0.92 -0.47,-0.29 -0.96,0.11 -0.71,-0.64 -0.5,0.58 -0.55,-0.97 -0.16,-1.57 -0.79,-0.19 0.18,-0.61 -1.08,-0.13 -0.3,-0.36 -0.65,-0.1 -0.17,-0.88 0.2,-0.07 0.12,-1.26 -0.74,-0.85 -1.08,-0.35 -0.42,-1.42 -0.82,-0.79 -0.65,-0.23 0.48,-1 0,0 2.57,0.05 1,-0.71 0.85,0.35 0.4,-0.13 0.7,-1.19 1.11,0.36 0.88,-0.11 -0.17,-0.91 -1.15,-1.34 0.2,-0.59 0.56,-0.03 0.63,-1.03 -0.76,-0.68 -0.19,-1.15 -0.44,-0.09 -0.42,-0.68 -0.25,-1.13 0.25,-1.38 0.4,-0.17 0.29,-0.72 0.71,0.21 0.46,-0.34 0.25,-1.41 0.36,-0.54 0.59,0 0.2,-0.93 0.97,-0.64 0.03,-0.9 0.56,-1 1.26,-0.16 0,0 0.48,0.58 0.38,0.01 2.02,-0.7 0.83,0.86 -0.18,0.47 0.19,0.29 0.9,0.3 0.52,-0.44 2.23,0.02 0.49,-0.58 0.15,-0.74 0.8,-0.15 1.64,0.62 -0.26,1.56 0.56,0.01 0,0 -0.23,0.52 -1.56,0.97 -0.59,1.67 -1.08,0.53 -0.4,0.87 0.23,0.63 0.73,0.53 -0.66,0.54 -0.9,0.17 0.19,0.55 0.59,0.35 -0.92,0.36 -1.17,2.78 -1.55,5.64 z","鹿児島県":"m 130.42993,355.81889 1.13,-1.89 0.27,-2.34 -0.2,-1.07 -3.09,-3.19 1.13,-2.7 -0.18,-1.09 -0.73,-1.4 0.57,-1.08 -0.72,-0.58 0.21,-0.54 0.84,-0.43 0.52,0.01 0.68,0.46 1.08,-0.1 0.44,-0.96 0,0 0.54,0.26 0.32,0.62 1.04,0.16 0.6,-0.55 0.84,0.01 0.91,-0.41 0.54,-0.76 0.4,0.71 0.57,0.13 0.26,0.49 1.25,0.65 0,0 -0.48,1 0.65,0.23 0.82,0.79 0.42,1.42 1.08,0.35 0.74,0.85 -0.12,1.26 -0.2,0.07 0.17,0.88 0.65,0.1 0.3,0.36 1.08,0.13 -0.18,0.61 0.79,0.19 0.16,1.57 0.55,0.97 0.5,-0.58 0.71,0.64 0.96,-0.11 0.47,0.29 0.3,0.92 -0.25,0.62 0.19,0.84 -0.62,0.66 -0.12,0.72 0,0 -1.17,-0.42 -0.99,0.78 -0.7,1.09 -0.08,0.8 1.77,0.61 0.02,0.43 -0.65,0.71 0.18,0.18 0.79,-0.28 0.12,0.25 -1.27,1.13 -1.01,0.03 -0.21,0.84 -0.79,1.17 -1.76,0.98 -1.44,0.25 -2.74,2.05 0.36,-1.36 -0.51,-0.4 1.8,-1.39 0.44,-1.12 -0.25,-0.72 0.7,-0.89 0.27,-1.93 -0.94,-2.06 -0.46,-0.6 -0.67,-0.28 0.11,-1.94 -1.35,0.03 -0.87,-0.82 0.68,-0.91 1.05,-0.2 0.74,0.62 -0.11,0.83 1.06,0.09 1.13,-2.06 -0.49,-1.1 -2.67,-0.78 -0.84,0.67 -0.22,1.19 -0.93,1.34 0.15,0.54 -0.7,1.47 -0.24,-0.03 -0.16,0.98 0.26,1.32 0.8,2.06 1.07,0.98 0.89,0.23 -0.52,1.76 -1.03,0.74 -0.62,-0.49 -0.76,0.29 -0.24,-0.29 0.06,-0.82 -0.96,-0.85 -2.12,0.02 -0.86,-0.37 -1.86,0.41 -0.18,-1.48 -0.64,-0.23 0.72,-0.55 -1.54,-1.48 0.54,-0.66 0.26,0.48 1.03,0.51 0.76,-0.54 z m 4.64,21.96 1.42,0.63 -0.06,0.33 1.37,0.37 0.67,0.63 -0.38,1.76 -1.31,1.32 -1.24,0.3 -1.69,-0.28 -0.26,-0.79 -0.22,0.18 0.01,-0.69 -0.45,-0.58 -0.27,-1.14 0.04,-0.47 0.94,-0.08 0.74,-0.91 0.01,-0.47 0.55,0.09 0.11,-0.37 0.02,0.17 z m 8.86,-2.67 -0.18,-2.06 0.82,-1.3 0.3,0.01 0.15,-1.34 1.06,-1.27 0.51,1.14 -0.24,0.56 0.16,1.58 -0.51,0.72 0.08,1.15 -0.48,0.63 0.04,0.47 -0.69,0.42 -0.74,1.52 0.14,0.28 -0.22,0.25 0.43,0.52 -0.23,0.47 0.27,0.35 -0.33,0.12 -0.01,0.46 -0.81,-0.01 -1,0.68 -0.3,-0.58 0.17,-0.88 -0.34,-1.35 0.48,0.01 1.47,-2.55 z m -24.13,-24.35 -0.77,0.47 -0.41,-0.29 -0.13,-0.56 0.37,-0.21 0.39,-1.12 1.32,-0.49 0.43,-1.24 0.36,0.17 -0.05,0.49 -0.63,1.15 -0.6,0.18 0.11,0.41 -0.38,0.41 0.26,0.32 -0.27,0.31 z m 2.16,-4.5 -0.32,-0.56 0.35,-0.47 0.54,0.08 0.38,0.49 0.85,-0.19 0.12,0.38 -0.03,0.6 -0.91,0.3 -0.51,-0.27 0.08,-0.33 -0.4,-0.33 -0.15,0.3 z m 7.82,31.36 0.69,0.49 -0.01,0.26 -0.4,-0.07 -0.67,0.39 -0.38,-0.45 0.08,-0.48 -0.5,0.13 -0.53,-0.75 1.72,0.48 z","沖縄県":"m 82.159926,466.98889 0.83,-0.81 2.11,-0.89 0.38,-0.75 -0.74,-0.6 -1,-0.1 -0.33,-0.83 0.31,-0.35 -0.38,-0.53 0.06,-0.6 0.52,0.27 1.11,-0.17 0.77,0.3 0.19,0.2 -0.34,0.71 0.32,0.48 0.92,-0.11 0.94,-0.6 0.31,-0.9 0.82,-0.39 -0.02,-0.31 1.44,-1.37 0.42,-1 -0.09,-0.59 0.25,-0.12 0.91,0.71 0.39,2.04 -1.76,2.62 -1.76,0.03 0.05,0.69 -0.52,-0.1 0.55,0.79 -1.15,0.72 -1.15,-0.38 0.33,0.67 -1.71,1.16 -0.33,0.67 -1.59,-0.45 -0.75,0.57 0.21,0.58 0.7,0.53 -0.07,0.48 0.99,1.06 -0.05,0.35 -1.01,-0.89 -0.67,0.14 -1.32,2.79 0.2,0.3 0.74,-0.1 0.28,0.56 -1.64,1.05 -0.45,0.63 -0.95,0.34 -0.39,-0.21 -0.39,-2.51 1.4,-1.64 0.96,-0.49 0.05,-0.26 -0.88,-2.1 0.03,-0.64 0.16,-0.15 0.24,0.38 1.55,-0.88 z m 35.080004,-42.13 -1.1,1.43 -1.07,0.4 -0.5,-0.19 -0.28,1.13 0.38,0.75 -1.07,0.74 -0.18,0.6 -0.35,-0.3 -0.29,0.3 0.21,1.01 -1.64,-0.93 0.03,-0.5 -0.45,-0.87 -1.89,-0.3 -0.85,-0.66 1.8,-0.45 0.18,-0.19 -0.38,-0.46 0.97,-0.56 0.76,-0.04 0.72,-0.88 0.53,0.33 0.55,-0.71 1.04,0.12 0.3,-0.74 0.3,0.31 0.56,-0.01 0.23,-0.9 0.49,-0.52 0.51,0.15 1.04,-0.46 0.16,0.95 -0.22,0.26 0.37,0.19 0.72,-1 -0.57,-0.93 0.89,-0.62 0.11,0.91 0.48,0.33 -0.07,1 -1.01,0.73 -1.02,-0.09 -0.39,0.67 z m -111.440004,87.79 -0.22,0.94 -0.5,0.16 0.03,0.73 -0.4,-0.04 -0.11,0.46 -0.85,-0.37 -1.59,-0.15 -0.59,-0.42 -0.12,0.46 -0.75,-0.1 -0.38,-0.54 0.83,-0.91 0.52,0.19 0.27,0.45 0.18,-1.2 -0.19,-0.39 0.66,-0.95 0.71,0.59 1.23,0.16 1.27,0.93 z m 99.160004,-76.37 -0.05,0.87 1.38,1.22 -0.97,2.05 -1.03,0.19 -1.12,-1.37 0.51,-0.9 -0.54,-1.57 0.42,-1.32 1.44,0.04 -0.04,0.79 z m -94.630004,74.41 1.06,-0.13 -0.05,-0.35 0.71,-1.03 0.44,0.28 0.33,-0.74 -0.26,-0.44 0.51,-0.56 0.06,-0.49 0.57,0.1 -0.14,0.79 -0.59,0.52 0.11,0.29 -0.51,0.5 -0.03,0.42 -0.62,0.54 0.16,1.09 -0.36,1.4 -1.69,0.37 -0.24,-0.46 -0.62,-0.29 0.5,-0.46 0.11,-0.58 -0.86,-0.41 -0.3,0.36 -0.31,-0.33 0.14,-0.51 0.83,0.18 -0.01,-0.8 1.06,0.74 z m 21.34,-6.62 0.17,-0.26 0.12,0.38 0.34,-0.03 -0.56,-0.99 0.45,-0.33 0.14,-0.65 -0.56,-1.37 0.18,-0.19 1.38,2.04 0.01,0.52 1.91,0.79 0.4,0.67 -2.86,0.41 -0.93,-0.5 -0.19,-0.49 z m 66.54,-56.89 -0.59,0.55 -0.8,0.23 -0.57,-0.52 -0.14,-0.81 0.21,-0.37 1.23,0.17 1.89,-0.96 0.38,0.04 -1.61,1.67 z m 11.680004,-17.61 0.39,0.18 0.3,-0.52 0.61,1.09 1.12,0.16 0.21,0.33 -0.28,0.58 -0.38,0.18 -0.55,-0.51 -0.18,0.65 -0.71,-0.83 -0.66,0.51 0.1,-1.4 -0.63,-0.38 -0.27,-0.69 0.69,-0.29 0.19,0.22 -0.3,0.23 0.35,0.49 z m -48.320004,40.42 -0.89,-0.5 -0.26,-0.5 1.45,-0.38 0.79,0.92 -0.38,0.49 0.14,0.71 -0.66,-0.3 -0.19,-0.44 z m 64.350004,-45.08 -1.2,1.87 -0.58,0.22 -0.49,-0.38 0.05,-0.73 0.61,-0.07 1.2,-1.14 0.41,0.23 z m -96.490004,77.84 0.01,-0.67 0.31,0.37 0.2,-0.73 0.9,0.39 0.24,0.7 -1.2,0.27 -0.46,-0.33 z m 55.41,-48.5 0.9,-1.03 0.5,-0.09 -0.59,1.1 -1.46,1.17 0.65,-1.15 z m -2.64,6.79 0.24,0.54 -1.3,0.04 -0.26,-0.23 0.21,-0.42 1.11,0.07 z m -9.03,11.13 0.29,0.24 0,0.55 -0.26,0.21 0.09,0.5 -0.45,0.41 -0.06,-0.98 0.39,-0.93 z m 11.43,-16 0.39,0.45 -0.07,0.47 -0.28,0.08 -0.56,-0.59 0.52,-0.41 z m -77.58,58.68 0.56,0.25 -0.31,0.53 -0.47,-0.41 0.22,-0.37 z m 65.24,-43.19 0.42,0.21 -0.48,0.46 -0.49,-0.15 0.55,-0.52 z"};
+
+    const $ = id => document.getElementById(id);
+    const geoToggle = $('geo-toggle');
+    const soundToggle = $('sound-toggle');
+
+    // ---------- 日本地図 ----------
+    function buildMap() {
+      const svg = $('japan-map');
+      svg.setAttribute('viewBox', MAP_VIEWBOX);
+      Object.entries(PREF_PATHS).forEach(([pref, d]) => {
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('d', d);
+        path.setAttribute('role', 'button');
+        path.setAttribute('tabindex', '0');
+        path.dataset.pref = pref;
+        svg.appendChild(path);
+      });
+      // 沖縄は小さくて押しにくいので、左上の空きに拡大して置く。ほかの県に合わせて余白も詰める
+      const okinawa = svg.querySelector('[data-pref="沖縄県"]');
+      const o = okinawa.getBBox();
+      const boxes = [...svg.querySelectorAll('path')].filter(p => p !== okinawa).map(p => p.getBBox());
+      const x0 = Math.min(...boxes.map(b => b.x)) - 4;
+      const y0 = Math.min(...boxes.map(b => b.y)) - 4;
+      const x1 = Math.max(...boxes.map(b => b.x + b.width)) + 4;
+      const y1 = Math.max(...boxes.map(b => b.y + b.height)) + 4;
+      svg.setAttribute('viewBox', `${x0} ${y0} ${x1 - x0} ${y1 - y0}`);
+      const scale = 130 / Math.max(o.width, o.height);
+      okinawa.setAttribute('transform', `translate(${x0 + 12} ${y0 + 12}) scale(${scale}) translate(${-o.x} ${-o.y})`);
+      okinawa.setAttribute('vector-effect', 'non-scaling-stroke');
+      const frame = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      Object.entries({ x: x0 + 2, y: y0 + 2, width: o.width * scale + 20, height: o.height * scale + 20, rx: 6, fill: '#f0f9ff', stroke: '#bae6fd', 'data-pref': '沖縄県', cursor: 'pointer' })
+        .forEach(([k, v]) => frame.setAttribute(k, v));
+      svg.prepend(frame);
+      const select = e => {
+        const pref = e.target.dataset?.pref;
+        if (!pref) return;
+        filters.pref = filters.pref === pref ? 'ALL' : pref;
+        filters.region = 'ALL';
+        el.regionSelect.value = 'ALL';
+        renderMap();
+        renderRegionBadges();
+        renderPlates();
+      };
+      svg.addEventListener('click', select);
+      svg.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(e); }
+      });
+      $('map-info').addEventListener('click', e => {
+        if (e.target.closest('[data-goto-list]')) el.plateList.scrollIntoView({ behavior: 'smooth' });
+      });
+    }
+
+    function renderMap() {
+      const count = {};
+      PLATES.forEach(p => {
+        const c = (count[p.pref] ||= { found: 0, total: 0 });
+        c.total++;
+        if (state.records[p.id]?.checked) c.found++;
+      });
+      document.querySelectorAll('#japan-map path').forEach(path => {
+        const pref = path.dataset.pref;
+        const { found, total } = count[pref];
+        path.style.fill = found === 0 ? '#cbd5e1'
+          : found === total ? '#fbbf24'
+          : found / total < 0.5 ? '#86efac' : '#34d399';
+        path.classList.toggle('selected', filters.pref === pref);
+        path.setAttribute('aria-label', `${pref} ${found}/${total}`);
+        path.setAttribute('aria-pressed', filters.pref === pref);
+      });
+      const foundPrefs = Object.values(count).filter(c => c.found > 0).length;
+      $('map-count').textContent = `${foundPrefs} / 47 都道府県`;
+
+      const pref = filters.pref;
+      $('map-info').innerHTML = pref === 'ALL'
+        ? '<p class="font-bold text-slate-600">👆 都道府県をタップすると、その県のナンバーが見られるよ</p>'
+        : `<p class="font-black text-slate-900">${pref} <span class="text-emerald-700">${count[pref].found} / ${count[pref].total}</span></p>
+           <div class="mt-2 flex flex-wrap gap-1.5">${PLATES.filter(p => p.pref === pref).map(p => {
+             const ok = state.records[p.id]?.checked;
+             return `<span class="rounded-lg border px-2 py-1 text-xs font-bold ${ok ? 'bg-emerald-100 border-emerald-400 text-emerald-900' : 'bg-white border-slate-200 text-slate-500'}">${ok ? '✓ ' : ''}${p.name}</span>`;
+           }).join('')}</div>
+           <button type="button" data-goto-list class="mt-3 w-full rounded-xl bg-sky-600 px-3 py-2.5 text-xs font-bold text-white active:scale-95 transition">この県のナンバーをチェックする ↓</button>`;
+    }
+
+    // ---------- レベル ----------
+    const RARITY_POINTS = { 1: 10, 2: 20, 3: 50, 4: 100 };
+    const LEVELS = [
+      { at: 0, icon: '🔰', title: 'わかばドライバー' },
+      { at: 30, icon: '🚲', title: 'ご近所さんぽ隊' },
+      { at: 100, icon: '🚗', title: 'ドライブ見習い' },
+      { at: 250, icon: '👀', title: 'ナンバーハンター' },
+      { at: 500, icon: '🛣️', title: '高速道路の目利き' },
+      { at: 900, icon: '🚙', title: '旅する探検家' },
+      { at: 1400, icon: '🚌', title: 'ご当地はかせ' },
+      { at: 2100, icon: '🏎️', title: 'レア車ハンター' },
+      { at: 3000, icon: '🚁', title: '全国マスター' },
+      { at: 4000, icon: '👑', title: 'ナンバーの王様' },
+      { at: PLATES.reduce((n, p) => n + RARITY_POINTS[p.rarity], 0), icon: '🌈', title: '伝説のコンプリーター' }
+    ];
+
+    function getPoints() {
+      return PLATES.reduce((n, p) => n + (state.records[p.id]?.checked ? RARITY_POINTS[p.rarity] : 0), 0);
+    }
+    function levelIndex(points) {
+      return LEVELS.findLastIndex(l => points >= l.at);
+    }
+    function renderLevel() {
+      const points = getPoints();
+      const i = levelIndex(points);
+      const next = LEVELS[i + 1];
+      $('level-icon').textContent = LEVELS[i].icon;
+      $('level-num').textContent = i + 1;
+      $('level-title').textContent = LEVELS[i].title;
+      $('level-points').textContent = points;
+      $('level-bar').style.width = next ? `${((points - LEVELS[i].at) / (next.at - LEVELS[i].at)) * 100}%` : '100%';
+      $('level-next').textContent = next ? `次のレベルまで あと ${next.at - points} pt` : '最高レベル達成！';
+    }
+
+    // ---------- 車のイラスト ----------
+    const CAR_COLORS = [
+      { name: '白', hex: '#f8fafc' }, { name: '黒', hex: '#334155' }, { name: 'シルバー', hex: '#a8b3c1' },
+      { name: '赤', hex: '#ef4444' }, { name: '青', hex: '#3b82f6' }, { name: '水色', hex: '#7dd3fc' },
+      { name: '緑', hex: '#22a565' }, { name: '黄', hex: '#facc15' }, { name: 'オレンジ', hex: '#fb923c' },
+      { name: 'ピンク', hex: '#f9a8d4' }, { name: '茶', hex: '#a16245' }, { name: '紫', hex: '#a78bfa' }
+    ];
+    // 右向き・横100×縦52。タイヤの下が y=52。body は車体、glass は窓、wheels はタイヤの x 座標
+    const CAR_TYPES = {
+      kei: { name: '軽', body: 'M16 44V24Q16 20 19 17L25 7Q27 4 31 4H66Q70 4 72 7L79 21L85 24Q88 26 88 30V44Z', glass: 'M27 20L32 10H48V20ZM52 10H65L71 20H52Z', wheels: [32, 73], lamp: 82 },
+      sedan: { name: 'セダン', body: 'M3 44V30Q3 25 9 24L22 22L34 10Q36 8 40 8H60Q64 8 67 10L79 22L92 25Q97 27 97 32V44Z', glass: 'M29 22L38 12H49V22ZM53 12H61L72 22H53Z', wheels: [23, 77] },
+      suv: { name: 'SUV', body: 'M5 43V20Q5 17 8 16L14 6Q16 3 20 3H60Q64 3 67 6L78 19L92 22Q96 24 96 28V43Z', glass: 'M15 18L20 8H37V18ZM41 8H59L69 18H41Z', wheels: [24, 77] },
+      minivan: { name: 'ミニバン', body: 'M4 44V10Q4 3 11 3H66Q71 3 75 7L88 23Q96 25 96 32V44Z', glass: 'M10 20V9H30V20ZM34 9H52V20H34ZM56 9H66L77 20H56Z', wheels: [22, 78] },
+      sports: { name: 'スポーツ', body: 'M2 44V31L4 20H16V25L30 22L42 14Q45 12 49 12H60Q64 12 68 15L78 24L94 30Q98 32 98 37V44Z', glass: 'M39 23L47 16H57V23ZM61 16L71 23H61Z', wheels: [22, 78] },
+      truck: { name: 'トラック', body: 'M64 44V9Q64 6 67 6H82Q86 6 88 9L95 24Q97 27 97 31V44Z', glass: 'M72 23V11H82L88 23Z', extra: '<rect x="2" y="2" width="59" height="38" rx="2" fill="#f1f5f9" stroke="#334155" stroke-width="1.5"/><rect x="2" y="39" width="64" height="5" fill="#475569"/>', wheels: [18, 80] },
+      bus: { name: 'バス', body: 'M2 44V7Q2 2 7 2H91Q96 2 97 7L98 30V44Z', glass: 'M8 18V8H22V18ZM26 8H40V18H26ZM44 8H58V18H44ZM62 8H76V18H62ZM81 8H93L95 24H81Z', wheels: [22, 77] }
+    };
+
+    // 車を選ばなかったとき・以前の記録には、番号ごとに決まった車を割り当てる
+    function getCar(id, key = 0) {
+      const car = sightingOf(id, key)?.car;
+      const types = Object.keys(CAR_TYPES);
+      return {
+        type: Object.hasOwn(CAR_TYPES, car?.type) ? car.type : types[(id * 5) % types.length],
+        color: CAR_COLORS[car?.color] ? car.color : (id * 7) % CAR_COLORS.length
+      };
+    }
+
+    function carSvg({ type, color }) {
+      const t = CAR_TYPES[type];
+      return `${t.extra || ''}<path d="${t.body}" fill="${CAR_COLORS[color].hex}" stroke="#334155" stroke-width="1.5" stroke-linejoin="round"/>
+        <path d="${t.glass}" fill="#cfeafe" stroke="#334155" stroke-width="1" stroke-linejoin="round"/>
+        <rect x="${t.lamp ?? 92}" y="31" width="5" height="5" rx="2" fill="#fde047" stroke="#334155" stroke-width=".7"/>
+        ${t.wheels.map(x => `<circle cx="${x}" cy="44" r="8" fill="#1e293b"/><circle cx="${x}" cy="44" r="3.5" fill="#cbd5e1"/>`).join('')}`;
+    }
+
+    function foundTime(rec) {
+      return rec?.at || rec?.foundAt || rec?.place?.at || null;
+    }
+
+    // ---------- みんなの街 ----------
+    const TOWN_HEIGHT = 380;
+    // y: タイヤの接地位置、scale: 手前ほど大きい
+    const LANES = [
+      { y: 222, dir: -1, scale: 0.72 },
+      { y: 262, dir: 1, scale: 0.8 },
+      { y: 324, dir: -1, scale: 0.95 },
+      { y: 368, dir: 1, scale: 1.05 }
+    ];
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    const town = { cars: [], width: 0, selected: null, visible: false, raf: 0, last: 0 };
+
+    function townScenery(w) {
+      const parts = [];
+      const cloud = (x, y, s) => `<g transform="translate(${x} ${y}) scale(${s})" fill="#fff" opacity=".9"><circle cx="0" cy="0" r="12"/><circle cx="16" cy="-6" r="15"/><circle cx="33" cy="0" r="11"/><rect x="-2" y="-2" width="37" height="13" rx="6"/></g>`;
+      const tree = (x, y, s = 1) => `<g transform="translate(${x} ${y}) scale(${s})"><rect x="-2.5" y="-12" width="5" height="12" fill="#92603d"/><circle cy="-22" r="13" fill="#34a56f"/><circle cx="-5" cy="-26" r="5" fill="#5cc48e"/></g>`;
+      const building = (x, bw, h, color) => {
+        let win = '';
+        for (let wy = 180 - h + 9; wy < 162; wy += 17) for (let wx = x + 8; wx + 8 <= x + bw - 6; wx += 14) win += `<rect x="${wx}" y="${wy}" width="8" height="9" rx="1" fill="${(wx + wy) % 3 ? '#e0f2fe' : '#fef08a'}"/>`;
+        return `<rect x="${x}" y="${180 - h}" width="${bw}" height="${h}" rx="2" fill="${color}"/>${win}`;
+      };
+      const house = (x, wall, roof) => `<rect x="${x}" y="150" width="42" height="30" fill="${wall}"/><path d="M${x - 5} 151L${x + 21} 130L${x + 47} 151Z" fill="${roof}"/><rect x="${x + 6}" y="158" width="10" height="10" fill="#bae6fd"/><rect x="${x + 25}" y="160" width="10" height="20" fill="#92603d"/>`;
+      const shop = (x, sign, color) => `<rect x="${x}" y="138" width="58" height="42" fill="#fffbeb"/><rect x="${x}" y="132" width="58" height="14" rx="2" fill="${color}"/><text x="${x + 29}" y="143" text-anchor="middle" font-size="10" font-weight="900" fill="#fff">${sign}</text><rect x="${x + 6}" y="152" width="25" height="18" fill="#bae6fd"/><rect x="${x + 37}" y="152" width="14" height="28" fill="#92603d"/>`;
+
+      parts.push(`<defs><linearGradient id="town-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7dd3fc"/><stop offset="1" stop-color="#e0f2fe"/></linearGradient></defs>
+        <rect width="${w}" height="190" fill="url(#town-sky)"/><circle cx="${w - 46}" cy="40" r="20" fill="#fde047"/>`);
+      const fx = w * 0.42;
+      parts.push(`<path d="M${fx - 150} 180Q${fx - 60} 130 ${fx - 24} 62Q${fx} 56 ${fx + 24} 62Q${fx + 60} 130 ${fx + 150} 180Z" fill="#93a9d6"/><path d="M${fx - 24} 62Q${fx} 56 ${fx + 24} 62L${fx + 40} 92L${fx + 26} 86L${fx + 13} 98L${fx} 86L${fx - 14} 98L${fx - 26} 86L${fx - 40} 92Z" fill="#fff"/>`);
+      for (let x = 30; x < w; x += 290) parts.push(cloud(x, 36, 1), cloud(x + 150, 62, 0.7));
+      for (let x = 0; x < w; x += 480) {
+        parts.push(
+          building(x + 6, 48, 104, '#94b8d8'), house(x + 66, '#fef3c7', '#ef7d6b'), tree(x + 126, 180),
+          shop(x + 144, '道の駅', '#0d9488'), building(x + 212, 62, 82, '#f3b8a5'), tree(x + 288, 180, 1.15),
+          house(x + 308, '#ecfccb', '#6b8fc9'), shop(x + 366, 'らーめん', '#dc2626'), building(x + 434, 40, 118, '#b3a4d8'));
+      }
+      parts.push(`<rect y="180" width="${w}" height="10" fill="#d6d3d1"/><rect y="188" width="${w}" height="82" fill="#64748b"/><rect y="270" width="${w}" height="22" fill="#86d19f"/><rect y="292" width="${w}" height="88" fill="#64748b"/>`);
+      for (let x = 24; x < w; x += 92) parts.push(tree(x, 288, 0.72));
+      parts.push(`<path d="M0 229H${w}M0 335H${w}" stroke="#fff" stroke-width="3" stroke-dasharray="22 18" opacity=".85"/>`);
+      return parts.join('');
+    }
+
+    function shuffled(list) {
+      const a = [...list];
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    function drawCar(car) {
+      const lane = LANES[car.lane];
+      const plate = PLATES.find(p => p.id === car.id);
+      const s = lane.scale;
+      const labelW = Math.max(30, plate.name.length * 12 + 8);
+      car.g.innerHTML = `
+        <rect x="${-55 * s}" y="${-58 * s}" width="${110 * s}" height="${62 * s}" fill="transparent"/>
+        <g transform="scale(${lane.dir * s} ${s}) translate(-50 -52)">${carSvg(getCar(car.id, car.key))}</g>
+        <g transform="scale(${s}) translate(0 -20)"><rect x="${-labelW / 2}" y="-8" width="${labelW}" height="16" rx="3" fill="#fff" stroke="#15803d" stroke-width="1.5"/>
+        <text text-anchor="middle" y="4.5" font-size="12" font-weight="900" fill="#166534">${plate.name}</text></g>`;
+      car.g.setAttribute('aria-label', `${plate.name}ナンバーの車`);
+    }
+
+    function addCar({ id, key, uid }, lane, x) {
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      g.setAttribute('role', 'button');
+      g.setAttribute('tabindex', '0');
+      g.dataset.car = uid;
+      g.style.cursor = 'pointer';
+      const car = { id, key, uid, lane, x, speed: 28 + Math.random() * 34, g };
+      drawCar(car);
+      $('town-lane-' + lane).appendChild(g);
+      town.cars.push(car);
+      moveCar(car);
+      return car;
+    }
+    function moveCar(car) {
+      car.g.setAttribute('transform', `translate(${car.x.toFixed(1)} ${LANES[car.lane].y})`);
+    }
+    function removeCar(car) {
+      car.g.remove();
+      town.cars = town.cars.filter(c => c !== car);
+      if (town.selected === car) closeBubble();
+    }
+
+    // 走らせる車を選び直す。first は必ず登場させる車
+    function fillTown(first) {
+      closeBubble();
+      [...town.cars].forEach(removeCar);
+      const perLane = Math.max(2, Math.floor(town.width / 190));
+      const list = allCars();
+      const ids = shuffled(list.filter(c => c.uid !== first));
+      if (first) ids.unshift(list.find(c => c.uid === first));
+      const slots = shuffled(LANES.flatMap((_, lane) => Array.from({ length: perLane }, (_, i) => ({ lane, i }))));
+      ids.slice(0, slots.length).forEach((id, n) => {
+        const { lane, i } = slots[n];
+        const cell = town.width / perLane;
+        addCar(id, lane, cell * (i + 0.5) + (Math.random() - 0.5) * Math.max(0, cell - 120));
+      });
+    }
+
+    // 記録が変わったときに街へ反映する
+    function syncTown() {
+      if (!town.width) return;
+      const ids = allCars().map(c => c.uid);
+      $('town-count').textContent = `${ids.length}台`;
+      $('town-empty').classList.toggle('hidden', ids.length > 0);
+      $('town-shuffle').classList.toggle('hidden', ids.length === 0);
+      const missing = ids.filter(id => !town.known?.has(id));
+      const gone = town.cars.some(c => !ids.includes(c.uid));
+      if (missing.length || gone) fillTown(missing.length === 1 ? missing[0] : undefined);
+      town.known = new Set(ids);
+    }
+
+    function layoutTown() {
+      const w = Math.round($('town').clientWidth);
+      if (!w || w === town.width) return;
+      town.width = w;
+      town.cars = [];
+      const svg = $('town-svg');
+      svg.setAttribute('viewBox', `0 0 ${w} ${TOWN_HEIGHT}`);
+      svg.innerHTML = townScenery(w) + LANES.map((_, i) => `<g id="town-lane-${i}"></g>`).join('');
+      town.known = null;
+      closeBubble();
+      syncTown();
+    }
+
+    function tickTown(now) {
+      town.raf = 0;
+      const dt = Math.min(0.05, (now - town.last) / 1000);
+      town.last = now;
+      LANES.forEach((lane, i) => {
+        // 進行方向の先頭から順に動かし、前の車に近づいたら追い越さず合わせる
+        const cars = town.cars.filter(c => c.lane === i).sort((a, b) => (b.x - a.x) * lane.dir);
+        let ahead = null;
+        cars.forEach(car => {
+          if (car !== town.selected) {
+            let step = car.speed * dt;
+            if (ahead) step = Math.max(0, Math.min(step, (ahead.x - car.x) * lane.dir - 116 * lane.scale));
+            car.x += step * lane.dir;
+          }
+          ahead = car;
+        });
+        cars.forEach(car => {
+          if ((lane.dir > 0 && car.x > town.width + 70) || (lane.dir < 0 && car.x < -70)) recycleCar(car, cars);
+          moveCar(car);
+        });
+      });
+      runTown();
+    }
+
+    // 画面の外に出た車は、まだ走っていない車と交代して反対側から入ってくる
+    function recycleCar(car, laneCars) {
+      const dir = LANES[car.lane].dir;
+      const waiting = allCars().filter(w => !town.cars.some(c => c.uid === w.uid));
+      if (waiting.length) {
+        Object.assign(car, waiting[Math.floor(Math.random() * waiting.length)]);
+        car.g.dataset.car = car.uid;
+      }
+      car.speed = 28 + Math.random() * 34;
+      drawCar(car);
+      const others = laneCars.filter(c => c !== car).map(c => c.x);
+      const gap = 40 + Math.random() * 120;
+      car.x = dir > 0 ? Math.min(-70, ...others.map(x => x - 120)) - gap : Math.max(town.width + 70, ...others.map(x => x + 120)) + gap;
+    }
+
+    function runTown() {
+      if (town.raf || !town.visible || document.hidden || reducedMotion.matches) return;
+      town.raf = requestAnimationFrame(tickTown);
+    }
+
+    function openBubble(car) {
+      town.selected = car;
+      const plate = PLATES.find(p => p.id === car.id);
+      const rec = sightingOf(car.id, car.key);
+      const total = allCars().filter(c => c.id === car.id);
+      const time = foundTime(rec);
+      const date = time ? new Date(time).toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' }) : '';
+      const place = rec.place?.pref ? [`${rec.place.pref}${rec.place.city}`, rec.place.spot].filter(Boolean).join(' ') : '';
+      const memo = rec.memo && rec.memo !== rec.autoMemo ? rec.memo : '';
+      const carInfo = getCar(car.id, car.key);
+      const bubble = $('town-bubble');
+      bubble.innerHTML = `
+        <button type="button" data-bubble="close" aria-label="閉じる" class="absolute right-1 top-1 h-9 w-9 text-lg font-black text-slate-400">×</button>
+        <p class="text-xs font-bold text-slate-500">${plate.pref}・${plate.kana}${total.length > 1 ? `・${total.length}台中 ${total.findIndex(c => c.uid === car.uid) + 1}台目` : ''}</p>
+        <p class="text-4xl font-black tracking-wider text-slate-900">${plate.name}</p>
+        <p class="mt-1.5 text-base font-black text-emerald-700">${date ? `📅 ${date}` : '📅 日付の記録なし'}</p>
+        ${place ? `<p class="mt-0.5 text-sm font-bold text-slate-700">📍 ${escapeAttr(place)}</p>` : ''}
+        ${memo ? `<p class="mt-0.5 text-sm text-slate-600 break-words">📝 ${escapeAttr(memo)}</p>` : ''}
+        <button type="button" data-bubble="edit" class="mt-2 rounded-full border border-sky-300 bg-white px-3 py-1.5 text-xs font-bold text-sky-700">🎨 ${hasCar(rec) ? `${carName(carInfo)}（変える）` : '車種と色をえらぶ'}</button>
+        <span id="town-tail" class="absolute h-4 w-4 rotate-45 bg-white border-sky-400"></span>`;
+      bubble.classList.remove('hidden');
+      // 車の上に出す。上に入りきらないときは下げて、街の中に収める
+      const w = bubble.offsetWidth;
+      const h = bubble.offsetHeight;
+      const lane = LANES[car.lane];
+      const left = Math.max(6, Math.min(town.width - w - 6, car.x - w / 2));
+      const top = Math.max(6, lane.y - 58 * lane.scale - h - 8);
+      bubble.style.left = `${left}px`;
+      bubble.style.top = `${top}px`;
+      const tail = $('town-tail');
+      tail.style.left = `${Math.max(14, Math.min(w - 32, car.x - left - 10))}px`;
+      tail.style.bottom = '-10px';
+      tail.style.borderWidth = '0 3px 3px 0';
+      $('town-lane-' + car.lane).appendChild(car.g); // 手前に出す
+    }
+    function closeBubble() {
+      town.selected = null;
+      $('town-bubble').classList.add('hidden');
+    }
+
+    function setupTown() {
+      const pick = target => {
+        const g = target.closest?.('[data-car]');
+        const car = g && town.cars.find(c => c.g === g);
+        if (!car || car === town.selected) closeBubble();
+        else openBubble(car);
+      };
+      // 動いている車でも押しやすいよう、触れた瞬間に反応させる。スクロールの指は無視する
+      let down = null;
+      const svg = $('town-svg');
+      svg.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, target: e.target }; });
+      svg.addEventListener('pointerup', e => {
+        if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 12) pick(down.target);
+        down = null;
+      });
+      svg.addEventListener('pointercancel', () => { down = null; });
+      svg.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(e.target); }
+      });
+      $('town-bubble').addEventListener('click', e => {
+        const act = e.target.closest('[data-bubble]')?.dataset.bubble;
+        if (!act) return;
+        const car = town.selected;
+        closeBubble();
+        if (act === 'edit' && car) showCarPicker(PLATES.find(p => p.id === car.id), car.key);
+      });
+      $('town-shuffle').addEventListener('click', () => fillTown());
+      new ResizeObserver(layoutTown).observe($('town'));
+      new IntersectionObserver(([entry]) => { town.visible = entry.isIntersecting; runTown(); }).observe($('town'));
+      document.addEventListener('visibilitychange', runTown);
+      reducedMotion.addEventListener('change', runTown);
+      layoutTown();
+    }
+
+    // ---------- 発見演出・車えらび ----------
+    const FIND_STYLE = {
+      1: { label: '発見！', ray: '#38bdf8' },
+      2: { label: 'ナイス発見！', ray: '#34d399' },
+      3: { label: '✨ レア発見！ ✨', ray: '#fbbf24' },
+      4: { label: '🔥 超レア発見！！ 🔥', ray: '#fb7185' }
+    };
+    // 開いている車えらび。mode: 'new' 初発見 / 'more' もう1台 / 'edit' 変更。car は決定するまでの仮の選択
+    let find = null;
+
+    function carPickerHtml(car) {
+      return `
+        <svg viewBox="0 0 100 54" class="mx-auto h-20" aria-hidden="true">${carSvg(car)}</svg>
+        <div class="mt-2 grid grid-cols-4 gap-1.5">${Object.entries(CAR_TYPES).map(([key, t]) => `
+          <button type="button" data-car-type="${key}" aria-pressed="${key === car.type}" class="rounded-xl border-2 px-0.5 py-1.5 text-[11px] font-bold ${key === car.type ? 'border-sky-500 bg-sky-50 text-sky-900' : 'border-slate-200 bg-white text-slate-600'}">
+            <svg viewBox="0 0 100 54" class="mx-auto h-6 pointer-events-none" aria-hidden="true">${carSvg({ type: key, color: car.color })}</svg>${t.name}
+          </button>`).join('')}</div>
+        <div class="mt-2.5 grid grid-cols-6 gap-2 justify-items-center">${CAR_COLORS.map((c, i) => `
+          <button type="button" data-car-color="${i}" aria-label="${c.name}" aria-pressed="${i === car.color}" class="h-10 w-10 rounded-full border-2 ${i === car.color ? 'border-sky-600 ring-2 ring-sky-300' : 'border-slate-300'}" style="background:${c.hex}"></button>`).join('')}</div>`;
+    }
+
+    function openFindOverlay(plate, mode, key, head, foot, ray, below = '') {
+      find = { plate, mode, key, car: getCar(plate.id, key), touched: false };
+      const overlay = $('find-overlay');
+      overlay.innerHTML = `
+        ${ray ? `<div class="rays" style="--ray:${ray}"></div>` : ''}
+        <div data-find-panel class="plate-pop relative m-auto w-full max-w-xs text-center cursor-default">
+          ${head}
+          <div class="mt-2 rounded-2xl bg-white p-3 shadow-xl">
+            <p class="text-xs font-black text-slate-700">どんな車だった？</p>
+            <div id="car-picker">${carPickerHtml(find.car)}</div>
+            <button type="button" data-find-ok class="mt-3 w-full rounded-xl bg-emerald-600 py-3 text-base font-black text-white active:scale-95 transition">${foot}</button>
+            ${below}
+          </div>
+        </div>`;
+      overlay.classList.replace('hidden', 'flex');
+    }
+
+    function showFind(plate, pointsBefore) {
+      const style = FIND_STYLE[plate.rarity];
+      const level = levelIndex(getPoints());
+      const levelUp = level > levelIndex(pointsBefore);
+      openFindOverlay(plate, 'new', 0, `
+        <p class="text-2xl font-black text-white drop-shadow-lg">${style.label}</p>
+        <div class="plate-frame mt-2 rounded-2xl px-4 py-2.5">
+          <p class="text-xs font-bold text-slate-500">${plate.pref}・${plate.kana}</p>
+          <p class="text-4xl font-black tracking-wider text-slate-900">${plate.name}</p>
+          <p class="text-lg leading-tight text-amber-500">${'★'.repeat(plate.rarity)}<span class="text-slate-300">${'★'.repeat(4 - plate.rarity)}</span>
+            <span class="ml-1 text-xl font-black text-emerald-700">+${RARITY_POINTS[plate.rarity]} pt</span></p>
+        </div>
+        ${levelUp ? `<div class="mt-2 rounded-2xl bg-amber-300 px-3 py-2 text-slate-900"><span class="text-xs font-black">LEVEL UP!</span> <span class="text-base font-black">${LEVELS[level].icon} Lv.${level + 1} ${LEVELS[level].title}</span></div>` : ''}`,
+        '街に走らせる！', style.ray);
+      if (plate.rarity === 4 || levelUp) launchConfetti();
+      if (navigator.vibrate) navigator.vibrate(plate.rarity >= 3 ? [60, 40, 60, 40, 120] : 50);
+      playFindSound(plate.rarity, levelUp);
+    }
+    function showCarPicker(plate, key) {
+      openFindOverlay(plate, 'edit', key, `<p class="text-2xl font-black text-white">${plate.name} ナンバー</p>`, 'これにする', '');
+    }
+    function showMore(plate) {
+      const more = state.records[plate.id].more || [];
+      const link = (act, text) => `<button type="button" data-find-act="${act}" class="px-2 py-2.5 text-xs font-bold text-slate-500 underline">${text}</button>`;
+      openFindOverlay(plate, 'more', 0, `
+        <p class="text-2xl font-black text-white">${plate.name} ナンバー</p>
+        <p class="text-sm font-bold text-white">これまで ${1 + more.length}台：${carBreakdown(plate.id).join('、')}</p>`,
+        '＋ もう1台見つけた！', '',
+        `<div class="mt-1 flex flex-wrap justify-center">${link('cancel', 'やめる')}${more.length ? link('undo', '最後の1台を取り消す') : link('uncheck', 'チェックを外す')}</div>`);
+    }
+
+    function closeFind(ok) {
+      if (!find) return;
+      const { plate, mode, key, car, touched } = find;
+      const id = plate.id;
+      find = null;
+      $('find-overlay').classList.replace('flex', 'hidden');
+      if (mode === 'more') {
+        if (!ok) return;
+        const at = Date.now();
+        state.records[id] = { ...state.records[id], more: [...(state.records[id].more || []), { at, car }] };
+        saveState();
+        updateDashboard();
+        refreshCard(id);
+        playNotes([659, 784, 1047]);
+        showToast(`${plate.name} ${1 + state.records[id].more.length}台目！`);
+        if (state.settings.geo) locatePlate(id, at);
+        return;
+      }
+      if (ok || touched) {
+        setSighting(id, key, { car });
+        saveState();
+        town.cars.filter(c => c.id === id && c.key === key).forEach(drawCar);
+        renderCounts();
+        refreshCard(id);
+      }
+      if (mode === 'new') checkRegionCelebration(plate.region);
+    }
+    function setSighting(id, key, changes) {
+      const rec = state.records[id];
+      state.records[id] = key
+        ? { ...rec, more: rec.more.map(m => (m.at === key ? { ...m, ...changes } : m)) }
+        : { ...rec, ...changes };
+    }
+    $('find-overlay').addEventListener('click', e => {
+      if (!find) return;
+      const type = e.target.closest('[data-car-type]')?.dataset.carType;
+      const color = e.target.closest('[data-car-color]')?.dataset.carColor;
+      const act = e.target.closest('[data-find-act]')?.dataset.findAct;
+      if (type || color) {
+        find.car = { ...find.car, ...(type ? { type } : { color: Number(color) }) };
+        find.touched = true;
+        $('car-picker').innerHTML = carPickerHtml(find.car);
+      } else if (act === 'undo' || act === 'uncheck') {
+        const id = find.plate.id;
+        const rec = state.records[id];
+        closeFind(false);
+        state.records[id] = act === 'undo' ? { ...rec, more: rec.more.slice(0, -1) } : { ...rec, checked: false };
+        saveState();
+        updateDashboard();
+        renderRegionBadges();
+        renderPlates();
+      } else if (e.target.closest('[data-find-ok]')) {
+        closeFind(true);
+      } else if (act === 'cancel' || !e.target.closest('[data-find-panel]')) {
+        closeFind(false);
+      }
+    });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeFind(false); });
+
+    // ---------- 台数カウント ----------
+    let countFilter = { type: null, color: null };
+
+    // 見つけた車すべて。key: 0 は最初の1台、それ以外は rec.more の at
+    function allCars() {
+      return PLATES.filter(p => state.records[p.id]?.checked).flatMap(p =>
+        [0, ...(state.records[p.id].more || []).map(m => m.at)].map(key => ({ id: p.id, key, uid: `${p.id}:${key}` })));
+    }
+    function sightingOf(id, key) {
+      const rec = state.records[id];
+      return key ? rec?.more?.find(m => m.at === key) : rec;
+    }
+    function hasCar(sighting) {
+      return Boolean(sighting?.car && Object.hasOwn(CAR_TYPES, sighting.car.type) && Number.isInteger(sighting.car.color) && CAR_COLORS[sighting.car.color]);
+    }
+    function carName(car) {
+      return `${CAR_COLORS[car.color].name}の${CAR_TYPES[car.type].name}`;
+    }
+    // 「赤のセダン×2、白の軽×1」のような内訳
+    function carBreakdown(id) {
+      const n = new Map();
+      allCars().filter(c => c.id === id).forEach(({ key }) => {
+        const s = sightingOf(id, key);
+        const label = hasCar(s) ? carName(s.car) : '車種未選択';
+        n.set(label, (n.get(label) || 0) + 1);
+      });
+      return [...n].map(([label, count]) => `${label}×${count}`);
+    }
+
+    function renderCounts() {
+      const cars = allCars();
+      const chosen = cars.map(c => ({ ...c, s: sightingOf(c.id, c.key) })).filter(c => hasCar(c.s));
+      const { type, color } = countFilter;
+      const byType = t => chosen.filter(c => c.s.car.type === t && (color === null || c.s.car.color === color)).length;
+      const byColor = i => chosen.filter(c => c.s.car.color === i && (type === null || c.s.car.type === type)).length;
+      const on = 'border-sky-500 bg-sky-50';
+      const off = 'border-slate-200 bg-white';
+      $('count-total').textContent = `${cars.length}台`;
+      $('count-types').innerHTML = Object.entries(CAR_TYPES).map(([key, t]) => `
+        <button type="button" data-count-type="${key}" aria-pressed="${key === type}" class="rounded-xl border-2 p-1.5 text-center text-[11px] font-bold text-slate-600 ${key === type ? on : off}">
+          <svg viewBox="0 0 100 54" class="mx-auto h-7 pointer-events-none" aria-hidden="true">${carSvg({ type: key, color: color ?? 5 })}</svg>${t.name}
+          <span class="block text-base font-black text-slate-900">${byType(key)}台</span>
+        </button>`).join('');
+      $('count-colors').innerHTML = CAR_COLORS.map((c, i) => `
+        <button type="button" data-count-color="${i}" aria-pressed="${i === color}" class="rounded-xl border-2 p-1.5 text-center text-[11px] font-bold text-slate-600 ${i === color ? on : off}">
+          <span class="mx-auto block h-6 w-6 rounded-full border border-slate-400" style="background:${c.hex}"></span>${c.name}
+          <span class="block text-base font-black text-slate-900">${byColor(i)}台</span>
+        </button>`).join('');
+
+      let detail = '👆 車種と色をタップすると、組み合わせで数えられるよ';
+      if (type !== null || color !== null) {
+        const hit = chosen.filter(c => (type === null || c.s.car.type === type) && (color === null || c.s.car.color === color));
+        const names = new Map();
+        hit.forEach(c => names.set(c.id, (names.get(c.id) || 0) + 1));
+        const title = type === null ? `${CAR_COLORS[color].name}の車` : color === null ? CAR_TYPES[type].name : carName({ type, color });
+        detail = `<b class="text-base text-slate-900">${title}：${hit.length}台</b>${hit.length ? `<br />${[...names].map(([id, n]) => `${PLATES.find(p => p.id === id).name}×${n}`).join('、')}` : ''}`;
+      }
+      const none = cars.length - chosen.length;
+      $('count-detail').innerHTML = detail + (none ? `<br /><span class="text-xs text-slate-500">ほかに車種・色を選んでいない車が ${none}台（街の車をタップすると選べるよ）</span>` : '');
+    }
+    $('count-types').addEventListener('click', e => {
+      const t = e.target.closest('[data-count-type]')?.dataset.countType;
+      if (!t) return;
+      countFilter.type = countFilter.type === t ? null : t;
+      renderCounts();
+    });
+    $('count-colors').addEventListener('click', e => {
+      const btn = e.target.closest('[data-count-color]');
+      if (!btn) return;
+      const i = Number(btn.dataset.countColor);
+      countFilter.color = countFilter.color === i ? null : i;
+      renderCounts();
+    });
+
+    function countHtml(plate, rec) {
+      if (!rec.checked) return '';
+      return `<div class="mb-2 rounded-xl bg-white/80 border border-emerald-200 p-2.5 text-xs text-slate-700">
+        <p><b class="text-sm">🚙 ${1 + (rec.more?.length || 0)}台</b> ${carBreakdown(plate.id).join('、')}</p>
+        <button type="button" data-more-id="${plate.id}" class="mt-1.5 w-full rounded-xl bg-emerald-600 px-3 py-2.5 text-xs font-bold text-white active:scale-95 transition">＋ また見つけた！</button>
+      </div>`;
+    }
+
+    // ---------- ご当地クイズ ----------
+    const QUIZ_LENGTH = 5;
+    // 読み方クイズ：まちがいの選択肢
+    const QUIZ_READINGS = {
+      苫小牧: ['とまこまき', 'とましょうぼく', 'のまこまい'], 釧路: ['せんろ', 'くしみち', 'つりろ'], 知床: ['ちしょう', 'しりとこ', 'ちとこ'],
+      室蘭: ['しつらん', 'むろあら', 'もろらん'], 帯広: ['たいこう', 'おびこう', 'おびひら'], 十勝: ['じゅうしょう', 'とかつ', 'とおかち'],
+      八戸: ['はちと', 'やつど', 'はっこ'], 弘前: ['ひろまえ', 'こうぜん', 'ひろざか'], 平泉: ['へいせん', 'ひらせん', 'たいらいずみ'],
+      会津: ['かいづ', 'あいつ', 'えづ'], 郡山: ['ぐんやま', 'こおりさん', 'ぐんざん'], 那須: ['なず', 'なしゅ', 'なすび'],
+      袖ヶ浦: ['そでがほ', 'しゅうがうら', 'すそがうら'], 習志野: ['しゅうしの', 'ならいの', 'ならしや'], 越谷: ['こしたに', 'えつや', 'こえがや'],
+      葛飾: ['くずかざり', 'かつしょく', 'くずしか'], 足立: ['あしたち', 'そくりつ', 'あだたら'], 相模: ['そうも', 'あいも', 'さがも'],
+      安曇野: ['あんどんの', 'やすくもの', 'あずまの'], 諏訪: ['すほう', 'しゅわ', 'すぼう'], 飛騨: ['とびだ', 'ひだん', 'ひた'],
+      沼津: ['ぬまつ', 'しょうづ', 'ぬまがつ'], 尾張小牧: ['おばりこまき', 'びちょうこまき', 'おわりしょうぼく'], 四日市: ['よんにちし', 'よっかし', 'しかいち'],
+      和泉: ['わせん', 'わいずみ', 'かずみ'], 姫路: ['ひめみち', 'きろ', 'ひめろ'], 飛鳥: ['ひちょう', 'とびとり', 'あすとり'],
+      出雲: ['でぐも', 'いでくも', 'しゅつうん'], 下関: ['しもぜき', 'げかん', 'したのせき'], 愛媛: ['あいひめ', 'あいえん', 'えいひめ'],
+      久留米: ['くるまい', 'ひさとめ', 'くりゅうべい'], 筑豊: ['つくほう', 'ちくとよ', 'つくとよ'], 佐世保: ['させほ', 'さよぼ', 'させやす'],
+      大分: ['だいぶ', 'おおわけ', 'おおぶ'], 奄美: ['えんび', 'あまび', 'おおみ'], 鈴鹿: ['すずしか', 'りんか', 'すずろく']
+    };
+    // 豆知識クイズ：文章だけで答えが1つに決まるナンバー
+    const QUIZ_TRIVIA = ['函館', '旭川', '釧路', '北見', '苫小牧', '八戸', '弘前', '盛岡', '平泉', '仙台', '秋田', '山形', '会津', 'いわき', '水戸', 'つくば', '宇都宮', '高崎', '所沢', '熊谷', '春日部', '川越', '野田', '成田', '葛飾', '長岡', '金沢', '福井', '松本', '安曇野', '浜松', '名古屋', '豊橋', '岡崎', '春日井', '鈴鹿', '四日市', '伊勢志摩', '滋賀', '大阪', '堺', '奈良', '鳥取', '出雲', '岡山', '倉敷', '広島', '下関', '徳島', '香川', '愛媛', '高知', '佐賀', '長崎', '佐世保', '熊本', '大分', '鹿児島'];
+    let quiz = null;
+
+    function maskName(plate) {
+      return plate.trivia.replaceAll(plate.name, '〇〇').replaceAll(plate.kana, '〇〇');
+    }
+
+    function makeQuestion(kind, used) {
+      const pool = PLATES.filter(p => !used.has(p.id) && (
+        kind === 'reading' ? QUIZ_READINGS[p.name]
+          : kind === 'trivia' ? QUIZ_TRIVIA.includes(p.name)
+            : !p.pref.startsWith(p.name) && p.name !== '富士山')); // 富士山は2県にまたがる
+      const plate = pool[Math.floor(Math.random() * pool.length)];
+      used.add(plate.id);
+      let text, answer, wrong;
+      if (kind === 'reading') {
+        text = `<span class="block text-5xl font-black tracking-wider">${plate.name}</span><span class="mt-2 block text-base">なんと読む？</span>`;
+        answer = plate.kana;
+        wrong = QUIZ_READINGS[plate.name];
+      } else if (kind === 'pref') {
+        text = `<span class="block text-5xl font-black tracking-wider">${plate.name}</span><span class="mt-2 block text-base">どこの都道府県のナンバー？</span>`;
+        answer = plate.pref;
+        // 同じ地方の県を優先して混ぜる
+        const near = [...new Set(PLATES.filter(p => p.region === plate.region).map(p => p.pref))];
+        const others = [...shuffled(near), ...shuffled(PREF_NAMES)].filter(x => x !== answer);
+        wrong = [...new Set(others)].slice(0, 3);
+      } else {
+        text = `<span class="block rounded-xl bg-sky-50 p-3 text-left text-base leading-relaxed">「${maskName(plate)}」</span><span class="mt-2 block text-base">これはどのナンバー？</span>`;
+        answer = plate.name;
+        // 同じ県だと豆知識が似ることがあるので、別の県から選ぶ
+        wrong = shuffled(PLATES.filter(p => p.pref !== plate.pref)).slice(0, 3).map(p => p.name);
+      }
+      return { plate, text, answer, choices: shuffled([answer, ...wrong]) };
+    }
+
+    function startQuiz() {
+      const used = new Set();
+      const kinds = shuffled(['reading', 'pref', 'trivia', 'reading', 'pref', 'trivia'].slice(0, QUIZ_LENGTH));
+      quiz = { questions: kinds.map(k => makeQuestion(k, used)), index: 0, score: 0, picked: null };
+      $('quiz-modal').classList.replace('hidden', 'flex');
+      document.body.style.overflow = 'hidden';
+      renderQuiz();
+    }
+    function closeQuiz() {
+      quiz = null;
+      $('quiz-modal').classList.replace('flex', 'hidden');
+      document.body.style.overflow = '';
+    }
+    function renderQuizStats() {
+      const q = state.quiz;
+      $('quiz-stats').textContent = q.plays ? `最高 ${q.best} / ${QUIZ_LENGTH} 問・これまでの正解 ${q.correct} 問` : `全${QUIZ_LENGTH}問。読み方・場所・豆知識から出るよ`;
+    }
+
+    function renderQuiz() {
+      const { questions, index, score, picked } = quiz;
+      if (index >= questions.length) {
+        const msg = score === QUIZ_LENGTH ? ['🏆', '全問正解！ご当地はかせ！'] : score >= 3 ? ['🎉', 'すごい！くわしいね！'] : ['💪', 'ナイスチャレンジ！もう1回やってみよう！'];
+        $('quiz-body').innerHTML = `
+          <p class="text-6xl">${msg[0]}</p>
+          <p class="mt-2 text-3xl font-black">${score} / ${QUIZ_LENGTH} 問正解</p>
+          <p class="mt-1 text-base font-bold text-slate-600">${msg[1]}</p>
+          <button type="button" data-quiz="again" class="mt-4 w-full rounded-xl bg-emerald-600 py-3 text-base font-black text-white active:scale-95 transition">もう1回</button>
+          <button type="button" data-quiz="close" class="mt-2 w-full rounded-xl bg-slate-100 py-3 text-sm font-bold text-slate-700">おわる</button>`;
+        return;
+      }
+      const q = questions[index];
+      const done = picked !== null;
+      const found = state.records[q.plate.id]?.checked;
+      $('quiz-body').innerHTML = `
+        <p class="text-xs font-black text-sky-700">第${index + 1}問 / ${QUIZ_LENGTH}　⭕ ${score}</p>
+        <div class="mt-2 font-bold text-slate-900">${q.text}</div>
+        <div class="mt-3 grid grid-cols-2 gap-2">${q.choices.map((c, i) => {
+          const look = !done ? 'border-slate-300 bg-white text-slate-900'
+            : c === q.answer ? 'border-emerald-500 bg-emerald-100 text-emerald-900'
+              : i === picked ? 'border-rose-400 bg-rose-100 text-rose-900' : 'border-slate-200 bg-white text-slate-400';
+          return `<button type="button" data-quiz-choice="${i}" ${done ? 'disabled' : ''} class="min-h-[52px] rounded-xl border-2 px-2 py-2 text-base font-black ${look}">${done && c === q.answer ? '⭕ ' : done && i === picked ? '❌ ' : ''}${c}</button>`;
+        }).join('')}</div>
+        ${done ? `<div class="mt-3 rounded-xl bg-amber-50 border border-amber-200 p-3 text-left text-sm text-slate-700" role="status">
+            <p class="font-black text-slate-900">${q.choices[picked] === q.answer ? '正解！' : 'おしい！'} ${q.plate.name}（${q.plate.kana}）・${q.plate.pref}</p>
+            <p class="mt-1">💡 ${q.plate.trivia}</p>
+            <p class="mt-1 text-xs font-bold text-slate-500">${found ? '✓ もう見つけたナンバーだよ' : '👀 まだ見つけていないよ。さがしてみよう！'}</p>
+          </div>
+          <button type="button" data-quiz="next" class="mt-3 w-full rounded-xl bg-sky-600 py-3 text-base font-black text-white active:scale-95 transition">${index + 1 < QUIZ_LENGTH ? 'つぎの問題へ' : '結果を見る'}</button>` : ''}`;
+    }
+
+    $('quiz-start').addEventListener('click', startQuiz);
+    $('quiz-modal').addEventListener('click', e => {
+      if (!quiz) return;
+      const choice = e.target.closest('[data-quiz-choice]');
+      const act = e.target.closest('[data-quiz]')?.dataset.quiz;
+      if (choice && quiz.picked === null) {
+        quiz.picked = Number(choice.dataset.quizChoice);
+        const q = quiz.questions[quiz.index];
+        const ok = q.choices[quiz.picked] === q.answer;
+        if (ok) quiz.score++;
+        playNotes(ok ? [784, 1047, 1319] : [330, 262]);
+        renderQuiz();
+      } else if (act === 'next') {
+        quiz.index++;
+        quiz.picked = null;
+        if (quiz.index === QUIZ_LENGTH) {
+          state.quiz = { plays: state.quiz.plays + 1, best: Math.max(state.quiz.best, quiz.score), correct: state.quiz.correct + quiz.score };
+          saveState();
+          renderQuizStats();
+          if (quiz.score === QUIZ_LENGTH) launchConfetti();
+        }
+        renderQuiz();
+      } else if (act === 'again') {
+        startQuiz();
+      } else if (act === 'close') {
+        closeQuiz();
+      }
+    });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && quiz) closeQuiz(); });
+
+    let audioCtx = null;
+    function playFindSound(rarity, levelUp) {
+      playNotes([523, 659, 784, 1047, 1319, 1568].slice(0, levelUp ? 6 : rarity + 1));
+    }
+    function playNotes(notes) {
+      if (!state.settings.sound) return;
+      try {
+        audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+        audioCtx.resume();
+        notes.forEach((freq, i) => {
+          const t = audioCtx.currentTime + i * 0.1;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.18, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+          osc.connect(gain).connect(audioCtx.destination);
+          osc.start(t);
+          osc.stop(t + 0.36);
+        });
+      } catch (err) {
+        console.warn('Sound unavailable:', err);
+      }
+    }
+
+    // ---------- 見つけた場所（位置情報 → 市町村・施設名） ----------
+    // place: { at, status, pref, city, spot, candidates, lat, lng }
+    // status: 'locating' 測位中 / 'pending' 地名待ち / 'partial' 施設名待ち / 'done' / 'failed' 測位失敗
+    // 緯度経度は、調べ終わったら保存データから消す。
+    const PREF_NAMES = Object.keys(PREF_PATHS); // JIS都道府県コード順
+    const SPOT_KINDS = [
+      // [判定, 優先度(m換算。小さいほど優先)]
+      [t => /^(services|rest_area)$/.test(t.highway) || /道の駅/.test(t.name), -500],
+      [t => t.aeroway === 'aerodrome' || t.aeroway === 'terminal', -350],
+      [t => /^(theme_park|zoo|aquarium)$/.test(t.tourism), -300],
+      [t => t.railway === 'station', -200],
+      [t => t.historic === 'castle' || /^(museum|attraction)$/.test(t.tourism), -150],
+      [t => t.shop === 'mall' || t.leisure === 'stadium' || t.amenity === 'ferry_terminal', -100],
+      [t => /^(townhall|library|hospital|university|community_centre|theatre)$/.test(t.amenity), -50],
+      [t => /^(viewpoint|gallery)$/.test(t.tourism) || t.leisure === 'park' || t.amenity === 'place_of_worship', 50]
+    ];
+
+    function distanceM(a, b) {
+      const rad = Math.PI / 180;
+      const x = (b.lng - a.lng) * rad * Math.cos(((a.lat + b.lat) / 2) * rad);
+      const y = (b.lat - a.lat) * rad;
+      return Math.hypot(x, y) * 6371000;
+    }
+
+    async function fetchJson(url, options = {}) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 15000);
+      try {
+        const res = await fetch(url, { ...options, signal: ctrl.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    async function lookupAddress({ lat, lng }) {
+      const data = await fetchJson(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=ja&zoom=14&lat=${lat}&lon=${lng}`);
+      const a = data.address;
+      if (!a) throw new Error('no address');
+      const code = Number(/^JP-(\d\d)$/.exec(a['ISO3166-2-lvl4'] || '')?.[1]);
+      return {
+        pref: PREF_NAMES[code - 1] || a.province || a.state || '',
+        city: a.city || a.town || a.village || a.municipality || ''
+      };
+    }
+
+    async function lookupSpots(pos) {
+      const kinds = [
+        '[highway~"^(services|rest_area)$"]',
+        '[railway=station]',
+        '[aeroway~"^(aerodrome|terminal)$"]',
+        '[tourism~"^(theme_park|zoo|aquarium|museum|attraction|viewpoint|gallery)$"]',
+        '[historic=castle]',
+        '[shop=mall]',
+        '[leisure~"^(stadium|park)$"]',
+        '[amenity~"^(ferry_terminal|townhall|library|hospital|university|community_centre|theatre|place_of_worship)$"]',
+        '[name~"道の駅"]'
+      ];
+      // 近くにある施設と、いま敷地の中にいる施設の両方を探す
+      const query = `[out:json][timeout:12];(${kinds.map(k => `nwr(around:400,${pos.lat},${pos.lng})[name]${k};`).join('')});out tags center 80;` +
+        `is_in(${pos.lat},${pos.lng})->.a;(${kinds.map(k => `area.a[name]${k};`).join('')});out tags;`;
+      const data = await fetchJson('https://overpass-api.de/api/interpreter', {
+        method: 'POST',
+        body: new URLSearchParams({ data: query })
+      });
+      // 混雑時は 200 でもエラーが remark に入って返ることがある
+      if (/error|timed out/i.test(data.remark || '')) throw new Error(data.remark);
+      const best = new Map();
+      (data.elements || []).forEach(e => {
+        const tags = e.tags || {};
+        const name = tags['name:ja'] || tags.name;
+        const kind = SPOT_KINDS.find(([test]) => test(tags));
+        if (!name || !kind) return;
+        const c = e.center || e;
+        const dist = e.type === 'area' ? 0 : distanceM(pos, { lat: c.lat, lng: c.lon });
+        const label = tags.railway === 'station' && !name.endsWith('駅') ? `${name}駅` : name;
+        const score = dist + kind[1];
+        if (!best.has(label) || best.get(label) > score) best.set(label, score);
+      });
+      return [...best].sort((a, b) => a[1] - b[1]).slice(0, 5).map(([name]) => name);
+    }
+
+    function memoText(place) {
+      const d = new Date(place.at);
+      return [`${d.getMonth() + 1}/${d.getDate()}`, `${place.pref}${place.city}`, place.spot].filter(Boolean).join(' ');
+    }
+
+    // 場所の情報を更新する。at が変わっていたら（取り直し・リセット後）古い結果は捨てる
+    function updatePlace(id, at, changes) {
+      const rec = state.records[id];
+      const extra = rec?.more?.find(m => m.place?.at === at);
+      if (extra) {
+        setSighting(id, extra.at, { place: { ...extra.place, ...changes } });
+        saveState();
+        return;
+      }
+      if (!rec?.place || rec.place.at !== at) return;
+      const place = { ...rec.place, ...changes };
+      const next = { ...rec, place };
+      // 手で書いたメモは上書きしない
+      if (place.pref && (!rec.memo || rec.memo === rec.autoMemo)) {
+        next.memo = next.autoMemo = memoText(place);
+      }
+      state.records[id] = next;
+      saveState();
+      refreshCard(id);
+    }
+
+    function getPosition() {
+      return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) return reject(new Error('unsupported'));
+        navigator.geolocation.getCurrentPosition(
+          p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+          reject,
+          { enableHighAccuracy: true, timeout: 20000, maximumAge: 5000 }
+        );
+      });
+    }
+
+    async function locatePlate(id, key = 0) {
+      const at = key || Date.now();
+      setSighting(id, key, { place: { at, status: 'locating' }, ...(!key && { foundAt: at }) });
+      saveState();
+      refreshCard(id);
+      try {
+        const pos = await getPosition();
+        updatePlace(id, at, { status: 'pending', ...pos });
+        resolvePlace(id, at);
+      } catch (err) {
+        updatePlace(id, at, { status: 'failed' });
+        showToast(err.code === 1 ? '位置情報が許可されていません' : '現在地を取得できませんでした');
+      }
+    }
+
+    // 地図サービスに負担をかけないよう、1件ずつ間をあけて順番に調べる
+    let lookupQueue = Promise.resolve();
+    let lastLookup = null;
+    const queued = new Set();
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+
+    function resolvePlace(id, at) {
+      const job = `${id}:${at}`;
+      if (queued.has(job)) return;
+      queued.add(job);
+      lookupQueue = lookupQueue.then(() => {
+        queued.delete(job);
+        return runLookup(id, at);
+      }).catch(err => console.warn('Lookup failed:', err));
+    }
+
+    async function runLookup(id, at) {
+      const rec = state.records[id];
+      const place = [rec, ...(rec?.more || [])].map(s => s?.place).find(p => p?.at === at);
+      if (typeof place?.lat !== 'number') return;
+      const pos = { lat: place.lat, lng: place.lng };
+      const finish = (address, spots) => updatePlace(id, at, {
+        ...address, status: 'done', candidates: spots, spot: spots[0] || '', lat: undefined, lng: undefined
+      });
+
+      // 同じ場所で続けて見つけたときは、直前の結果を使い回す
+      if (lastLookup && distanceM(lastLookup.pos, pos) < 80) return finish(lastLookup.address, lastLookup.spots);
+
+      let address = place.pref ? { pref: place.pref, city: place.city } : null;
+      if (!address) {
+        try {
+          address = await lookupAddress(pos);
+        } catch (err) {
+          console.warn('Address lookup failed:', err);
+          await wait(1100);
+          return; // 'pending' のまま残し、あとで調べ直す
+        }
+        updatePlace(id, at, { ...address, status: 'partial' });
+      }
+      for (let i = 0; i < 2; i++) {
+        try {
+          const spots = await lookupSpots(pos);
+          lastLookup = { pos, address, spots };
+          finish(address, spots);
+          break;
+        } catch (err) {
+          console.warn('Spot lookup failed:', err);
+          await wait(3000);
+        }
+      }
+      await wait(1100);
+    }
+
+    // 圏外などで調べられなかった分を調べ直す
+    function retryPending() {
+      if (!state.settings.geo) return;
+      Object.entries(state.records).forEach(([key, rec]) => {
+        const id = Number(key);
+        [rec, ...(rec.more || [])].map(s => s.place).filter(Boolean).forEach(p => {
+          if (typeof p.lat === 'number') resolvePlace(id, p.at);
+          else if (p.status === 'locating' && Date.now() - p.at > 60000) updatePlace(id, p.at, { status: 'failed' });
+        });
+      });
+    }
+    window.addEventListener('online', retryPending);
+    setInterval(retryPending, 120000);
+
+    function placeHtml(plate, rec) {
+      if (!rec.checked) return '';
+      const p = rec.place;
+      const button = (act, text) => `<button type="button" data-place-act="${act}" data-id="${plate.id}" class="rounded-full border border-sky-300 bg-white px-2.5 py-1 text-[11px] font-bold text-sky-700 active:scale-95 transition">${text}</button>`;
+      const refetch = state.settings.geo ? button('locate', p ? '📍 今の場所で取り直す' : '📍 今の場所を入れる') : '';
+      const box = inner => `<div class="mb-2 rounded-xl bg-white/80 border border-emerald-200 p-2.5 text-xs text-slate-700">${inner}</div>`;
+      if (!p) return refetch ? `<div class="mb-2">${refetch}</div>` : '';
+      if (p.status === 'locating') return box('📡 現在地を調べています…');
+      if (p.status === 'failed') return box(`<p class="mb-1.5">場所を取得できませんでした</p>${refetch}`);
+      if (p.status === 'pending') return box(`<p class="mb-1.5">📡 地名を調べています…（圏外のときは、つながったら自動で入ります）</p>${refetch}`);
+      const cands = p.candidates || [];
+      const chips = p.status === 'partial'
+        ? '<p class="mt-1.5 text-slate-500">近くの施設を調べています…</p>'
+        : cands.length ? `<div class="mt-1.5 flex flex-wrap gap-1.5">${[...cands, ''].map((name, i) => `
+            <button type="button" data-place-act="spot" data-id="${plate.id}" data-index="${i}" aria-pressed="${name === (p.spot || '')}"
+              class="rounded-full border px-2.5 py-1 text-[11px] font-bold active:scale-95 transition ${name === (p.spot || '') ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300 text-slate-600'}">${name ? escapeAttr(name) : '施設名なし'}</button>`).join('')}</div>` : '';
+      return box(`<p class="font-bold">📍 ${escapeAttr(memoText(p))}</p>${chips}<div class="mt-1.5">${refetch}</div>`);
+    }
+
+    el.plateList.addEventListener('click', e => {
+      const more = e.target.closest('[data-more-id]');
+      if (more) return showMore(PLATES.find(p => p.id === Number(more.dataset.moreId)));
+      const btn = e.target.closest('[data-place-act]');
+      if (!btn) return;
+      const id = Number(btn.dataset.id);
+      if (btn.dataset.placeAct === 'locate') return locatePlate(id);
+      const place = state.records[id].place;
+      updatePlace(id, place.at, { spot: place.candidates[Number(btn.dataset.index)] || '' });
+    });
+
+    geoToggle.addEventListener('change', () => {
+      state.settings.geo = geoToggle.checked;
+      saveState();
+      renderPlates();
+      retryPending();
+    });
+    soundToggle.addEventListener('change', () => {
+      state.settings.sound = soundToggle.checked;
+      saveState();
+    });
+
+    // ---------- JSON読込（バックアップから復元） ----------
+    function exportPlace(p) {
+      return p?.pref ? { at: p.at, pref: p.pref, city: p.city || '', spot: p.spot || '' } : null;
+    }
+
+    $('import-json-btn').addEventListener('click', () => $('import-json-input').click());
+    $('import-json-input').addEventListener('change', async e => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const { items, quiz: q } = JSON.parse(await file.text());
+        if (!Array.isArray(items)) throw new Error('bad format');
+        const toPlace = p => {
+          if (!p?.pref || !Number.isFinite(p.at)) return undefined;
+          const spot = String(p.spot || '');
+          return { at: p.at, status: 'done', pref: String(p.pref), city: String(p.city || ''), spot, candidates: spot ? [spot] : [] };
+        };
+        const toCar = c => (hasCar({ car: c }) ? { type: c.type, color: c.color } : undefined);
+        // 今の記録は消さず、足りないものだけ足す。番号は変わることがあるので名前で照合する
+        items.forEach(item => {
+          const plate = PLATES.find(p => p.name === item?.name);
+          if (!plate || !(item.checked || item.memo)) return;
+          const cur = state.records[plate.id] || { checked: false, memo: '' };
+          const next = { ...cur, checked: cur.checked || Boolean(item.checked), memo: cur.memo || String(item.memo || '') };
+          const extra = (Array.isArray(item.more) ? item.more : []).filter(m => Number.isFinite(m?.at))
+            .map(m => ({ at: m.at, car: toCar(m.car), place: toPlace(m.place) }));
+          const time = Number.isFinite(item.foundAt) ? item.foundAt : null;
+          if (cur.checked && foundTime(cur)) {
+            // 両方の端末で別々に見つけていたら、もう1台として数える
+            if (item.checked && time) extra.push({ at: time, car: toCar(item.car), place: toPlace(item.place) });
+          } else {
+            if (time) next.foundAt = time;
+            next.car = cur.car || toCar(item.car);
+            next.place = cur.place || toPlace(item.place);
+            if (next.place && next.memo === memoText(next.place)) next.autoMemo = next.memo;
+          }
+          const seen = new Set([foundTime(next), ...(cur.more || []).map(m => m.at)]);
+          const added = extra.filter(m => !seen.has(m.at) && seen.add(m.at));
+          if (added.length || cur.more) next.more = [...(cur.more || []), ...added].sort((a, b) => a.at - b.at);
+          state.records[plate.id] = next;
+        });
+        if (q) ['plays', 'best', 'correct'].forEach(k => { if (Number.isFinite(q[k])) state.quiz[k] = Math.max(state.quiz[k], q[k]); });
+        saveState();
+        updateDashboard();
+        renderRegionBadges();
+        renderPlates();
+        showToast('記録を読み込みました');
+      } catch (err) {
+        console.error('Import failed:', err);
+        showToast('このファイルは読み込めませんでした');
+      }
+    });
+
     // 初期化
     function init() {
       REGIONS.forEach(region => {
@@ -972,9 +2219,14 @@
         el.regionSelect.appendChild(opt);
       });
       loadState();
+      geoToggle.checked = state.settings.geo;
+      soundToggle.checked = state.settings.sound;
+      buildMap();
       updateDashboard();
+      setupTown();
       renderRegionBadges();
       renderPlates();
+      retryPending();
     }
 
     window.addEventListener('resize', () => {
